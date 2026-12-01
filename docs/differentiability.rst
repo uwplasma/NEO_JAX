@@ -60,6 +60,10 @@ and rational-work decisions. Their discrete changes are not smooth; check
 finite differences away from these transitions and check sensitivity to the
 numerical resolution before optimization.
 
+For a smooth optimization objective use :func:`neo_jax.effective_ripple_3_2`: the same effective ripple
+as bounce integrals along Boozer field lines (exact bounce points, smooth window weights, no ``while_loop``),
+differentiable in forward and reverse mode, with a :class:`neo_jax.RippleBudget` for its resolution.
+
 What differentiates cleanly
 ---------------------------
 

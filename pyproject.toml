@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neo-jax"
-version = "1.1.1"
+version = "1.2.0"
 description = "Neoclassical transport code for effective ripple and trapped-particle diagnostics in Boozer coordinates"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -30,6 +30,7 @@ dependencies = [
   "numpy",
   "netCDF4",
   "scipy",
+  "solvax>=0.37.0",
 ]
 
 [project.urls]
@@ -68,6 +69,7 @@ packages = ["neo_jax"]
 [tool.pytest.ini_options]
 addopts = "-ra -q"
 testpaths = ["tests"]
+markers = ["gpu: small checks run on the GPU CI lane (also pass on CPU)"]
 
 [tool.black]
 line-length = 100
