@@ -8,20 +8,19 @@ from functools import partial
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from .control import ControlParams
 from .current import CurrentParams, flint_cur_jax
-from .data_models import BoozerData
+from .data_models import BoozerData, NeoOutputs
 from .grids import prepare_grids
 from .integrate import FlintParams, RhsEnv, flint_bo, flint_bo_jax
 from .io import read_boozmn
 from .legacy import LegacyNeoWriter, build_fortran_line
 from .results import NeoResults, NeoSurfaceResult
 from .surface import init_surface
-from .data_models import NeoOutputs
 
 DEFAULT_MAX_RATIONAL_FIELD_PERIODS = 100_000
 
@@ -49,12 +48,7 @@ def _solve_surfaces(booz, surf_indices, params, theta_n, phi_n, ref_swi, sequent
     rt0, bmref_g = compute_reference_jax(booz)
 
     def _solve_surface(surf_idx):
-        coeffs = {
-            "rmnc": booz.rmnc[surf_idx],
-            "zmns": booz.zmns[surf_idx],
-            "lmns": booz.lmns[surf_idx],
-            "bmnc": booz.bmnc[surf_idx],
-        }
+        coeffs = booz.coefficients(surf_idx)
 
         surface = init_surface(
             grid["theta_arr"],
@@ -136,26 +130,16 @@ def run_neo_from_boozer_jax(
     sequential: bool | None = None,
 ) -> NeoOutputs:
     """JAX surface scan over all requested surfaces (no Python loop)."""
-    booz = BoozerData(
-        rmnc=jnp.asarray(booz.rmnc),
-        zmns=jnp.asarray(booz.zmns),
-        lmns=jnp.asarray(booz.lmns),
-        bmnc=jnp.asarray(booz.bmnc),
-        ixm=jnp.asarray(booz.ixm),
-        ixn=jnp.asarray(booz.ixn),
-        es=jnp.asarray(booz.es),
-        iota=jnp.asarray(booz.iota),
-        curr_pol=jnp.asarray(booz.curr_pol),
-        curr_tor=jnp.asarray(booz.curr_tor),
-        nfp=int(booz.nfp),
-    )
+    booz = jax.tree_util.tree_map(jnp.asarray, booz)
 
     if not skip_fourier_mask and (control.max_m_mode > 0 or control.max_n_mode > 0):
         mmax = control.max_m_mode if control.max_m_mode > 0 else jnp.max(jnp.abs(booz.ixm))
         nmax = control.max_n_mode if control.max_n_mode > 0 else jnp.max(jnp.abs(booz.ixn))
         mask = (jnp.abs(booz.ixm) <= mmax) & (jnp.abs(booz.ixn) <= nmax)
         booz = replace(booz, ixm=booz.ixm[mask], ixn=booz.ixn[mask],
-                       **{k: getattr(booz, k)[:, mask] for k in ("rmnc", "zmns", "lmns", "bmnc")})
+                       **{k: getattr(booz, k)[:, mask] for k in
+                          ("rmnc", "zmns", "lmns", "bmnc", "rmns", "zmnc", "lmnc", "bmns")
+                          if getattr(booz, k) is not None})
 
     if control.fluxs_arr:
         if booz.rmnc.shape[0] == len(control.fluxs_arr):
@@ -175,6 +159,7 @@ def run_neo_from_boozer_jax(
             work = _estimate_rational_work(
                 float(guard_iota[surf_idx]),
                 control.acc_req,
+                nfp=booz.nfp,
                 nstep_per=control.nstep_per,
                 npart=control.npart,
                 multra=control.multra,
@@ -290,11 +275,14 @@ def _resolve_rational_surface_policy(value: str | None) -> str:
     )
 
 
-def _estimate_rational_work(iota: float, acc_req: float, *, nstep_per: int, npart: int, multra: int) -> Dict[str, float]:
+def _estimate_rational_work(
+    iota: float, acc_req: float, *, nfp: int, nstep_per: int, npart: int, multra: int,
+) -> Dict[str, float]:
     abs_iota = abs(float(iota))
     safe_iota = max(abs_iota, 1.0e-16)
     safe_acc = max(float(acc_req), 1.0e-16)
-    field_periods = int(np.ceil(1.0 / safe_acc / safe_iota))
+    # Integration advances by field periods, for which the transform is iota / nfp.
+    field_periods = int(np.ceil(nfp / safe_acc / safe_iota))
     substeps = int(field_periods * max(int(nstep_per), 1))
     eta_paths = int(substeps * max(int(npart), 1) * max(int(multra), 1))
     return {
@@ -716,12 +704,7 @@ def run_neo_from_boozer(
 
     for local_idx, surf_idx in enumerate(surf_indices):
         flux_index = control.fluxs_arr[local_idx] if control.fluxs_arr else surf_idx + 1
-        coeffs = {
-            "rmnc": jnp.asarray(booz.rmnc[surf_idx]),
-            "zmns": jnp.asarray(booz.zmns[surf_idx]),
-            "lmns": jnp.asarray(booz.lmns[surf_idx]),
-            "bmnc": jnp.asarray(booz.bmnc[surf_idx]),
-        }
+        coeffs = booz.coefficients(surf_idx)
 
         surface = init_surface(
             grid["theta_arr"],
@@ -741,6 +724,7 @@ def run_neo_from_boozer(
         work = _estimate_rational_work(
             float(booz.iota[surf_idx]),
             control.acc_req,
+            nfp=booz.nfp,
             nstep_per=control.nstep_per,
             npart=control.npart,
             multra=control.multra,

@@ -1,5 +1,53 @@
 # Changelog
 
+## v1.2.0 - 2026-11-24
+
+- Add `neo_jax.effective_ripple_3_2` and `RippleBudget`: Nemov's effective ripple as bounce integrals along
+  Boozer field lines with exact bounce points. The value is continuous in the equilibrium and differentiable in
+  forward and reverse mode, with no `while_loop`. It agrees with the field-line integrator, Fortran `xneo` and DESC
+  to 0.1 to 3% on the validation set (`docs/validation.rst`). The integrator of `run_neo` is unchanged and stays the
+  reference.
+- Add `neo_jax.fast_ion_proxies` and `FastIonBudget`: the fast-ion proxies Gamma_c (Nemov et al. 2008) and
+  Gamma_alpha (Velasco et al. 2021) from the Boozer spectrum of `|B|`, built on the same bounce integrals and
+  differentiable in forward and reverse mode. Gamma_alpha is a smoothed form of the published definition
+  (`docs/validation.rst`).
+
+## v1.1.1 - 2026-10-23
+
+- Keep rational-correction periods positive for negative iota while preserving
+  signed field-line winding (#17).
+- Correct NFP scaling in the rational-surface work guard (#21).
+- Handle exact rational closure and reject invalid or overflowing correction
+  counts before integer conversion (#22).
+
+## v1.1.0 - 2026-10-18
+
+- booz_xform_jax>=0.5.0 is now a core dependency. boozmn files are read with
+  its shared reader, so NEO_JAX and VMEX parse them identically (#19).
+- Effective ripple is unchanged: on three decks (including a LASYM-padded
+  one) results are bit-identical to 1.0.6, with no slowdown.
+
+## v1.0.6 - 2026-10-15
+
+- Keep cosine and sine Boozer spectra through the readers, the booz_xform_jax
+  adapter and the VMEX pipeline, so non-stellarator-symmetric (LASYM) equilibria
+  give an effective ripple. Incomplete sine families are rejected (#7).
+- One asymmetric case matches STELLOPT NEO to 1.3e-10 relative error; zero sine
+  tables reproduce the symmetric path exactly. See docs/validation.rst.
+
+## v1.0.5 - 2026-10-02
+
+- Faster CPU effective-ripple kernels with per-surface stopping.
+- Documented cold and warm timings for a callback-free QA profile.
+
+## v1.0.4 - 2026-10-02
+
+- Reduce cold spline compilation and host mapping setup without changing
+  integration controls.
+- Align packed spectra with radial iota and current profiles; reject ambiguous
+  metadata.
+- Require booz_xform_jax 0.4.3 for the VMEX pipeline.
+
 ## v1.0.3 - 2026-10-01
 
 - Reuse compiled surface kernels across surfaces and coefficient updates.
