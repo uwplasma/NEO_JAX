@@ -13,6 +13,18 @@ High-level API
 .. automodule:: neo_jax.api
    :members:
 
+Effective ripple (differentiable)
+---------------------------------
+
+.. automodule:: neo_jax.ripple
+   :members:
+
+Fast-ion proxies (differentiable)
+---------------------------------
+
+.. automodule:: neo_jax.fastion
+   :members:
+
 Configuration
 -------------
 
@@ -59,12 +71,6 @@ Fourier
 -------
 
 .. automodule:: neo_jax.fourier
-   :members:
-
-Splines
--------
-
-.. automodule:: neo_jax.splines
    :members:
 
 Grids
