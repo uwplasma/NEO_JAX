@@ -1,5 +1,7 @@
 """Gamma_c / Gamma_alpha kernels on analytic Boozer fields: omnigenous limit, bounds, forward-mode vs finite differences."""
 
+import dataclasses
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -53,6 +55,20 @@ def test_gamma_alpha_forward_mode_matches_finite_differences():
     jvp = float(jax.jvp(gamma_alpha, (e,), (1.0,))[1])
     fd = (float(gamma_alpha(e + h)) - float(gamma_alpha(e - h))) / (2 * h)
     assert abs(jvp / fd - 1.0) < 0.03
+
+
+def test_pitch_batches_reproduce_a_single_batch():
+    """Values and reverse-mode derivatives do not depend on how the pitch values are batched."""
+    def total(e, batch):
+        budget = dataclasses.replace(BUDGET, pitch_batch=batch)
+        out = jnp.stack(fast_ion_proxies(_data([e, 0.03, 0.02], [1, 1, 2], [NFP, 0, NFP]), budget)[:2])[:, 0]
+        return out.sum(), out
+
+    run = jax.jit(jax.value_and_grad(total, has_aux=True), static_argnums=1)
+    (_, one), d_one = run(0.15, 10**6)
+    (_, chunked), d_chunked = run(0.15, 100)
+    np.testing.assert_allclose(chunked, one, rtol=1e-12)
+    np.testing.assert_allclose(d_chunked, d_one, rtol=1e-10)
 
 
 def test_gamma_alpha_is_smooth_in_the_field():

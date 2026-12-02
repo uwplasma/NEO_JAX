@@ -137,6 +137,10 @@ objective and a ranking, and check candidates with orbit following. Neither
 proxy is a loss law. The value of :math:`\Gamma_c` converges faster than its
 derivative: with 16 field lines the slope carries sampling noise, visible in
 panel (c), so use more lines when the gradient direction matters.
+``FastIonBudget.pitch_batch`` sets how many pitch values of a field line are evaluated
+together and with it the peak memory: at the default budget on a four-period
+quasi-helical surface one value peaks at 4.1 GB on a CPU and its forward-mode
+tangent at 6.5 GB.
 
 Example: radial survey from a Boozer file
 -----------------------------------------
