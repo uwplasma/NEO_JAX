@@ -143,6 +143,7 @@ def run_neo_from_boozer_jax(
     max_rational_field_periods: int | None = DEFAULT_MAX_RATIONAL_FIELD_PERIODS,
     rational_surface_policy: str | None = None,
     _work_guard: tuple | None = None,
+    sequential: bool | None = None,
 ) -> NeoOutputs:
     """JAX surface scan over all requested surfaces (no Python loop)."""
     if not skip_fourier_mask and (control.max_m_mode > 0 or control.max_n_mode > 0):
@@ -217,7 +218,7 @@ def run_neo_from_boozer_jax(
     def solve(_):
         return _solve_surfaces(
             booz, surf_indices_j, params, control.theta_n, control.phi_n, control.ref_swi,
-            reverse_mode=control.reverse_mode)
+            sequential=sequential, reverse_mode=control.reverse_mode)
 
     rejected_shapes = (jax.eval_shape(solve, None)
                        if work_limit is not None and traced_guard else None)

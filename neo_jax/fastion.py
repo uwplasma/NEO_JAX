@@ -57,7 +57,8 @@ class FastIonBudget:
     """Resolution: ``n_lines`` lines of ``n_transits`` transits (+ ``n_extension`` to close wells),
     ``nodes_per_period`` Hermite nodes per field period, ``n_pitch`` Gauss nodes on each of the
     critical-value panels and of ``n_panel`` extra equispaced panels, ``n_well`` nodes per well,
-    ``n_level`` shared pitch levels and ``threshold_width`` for ``Gamma_alpha``."""
+    ``n_level`` shared pitch levels and ``threshold_width`` for ``Gamma_alpha``; ``pitch_batch`` pitch values
+    of a line are evaluated together (bounds the memory of the well arrays)."""
 
     n_lines: int = 16
     n_transits: int = 4
@@ -79,6 +80,7 @@ class FastIonBudget:
     hazard: float = 5.0            # event survival exp(-hazard m): a full well in the way blocks with e^-5
     threshold_width: float = 0.2   # half-width in gamma* of the smoothstep around 0.2; wider gives Gamma_alpha > 0 at gamma* = 0
     rho_units: bool = False        # ratio in (rho, alpha) instead of Velasco's (s, alpha); for cross-checks
+    pitch_batch: int = 256
 
 
 def _wells(cs, pcs, h, b, iota, dG, ip, nstart, ramp, nwell, nquad, sign, scale, nsplit=2):
@@ -220,13 +222,16 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
     P = jnp.asarray(P)
     sd, dsd = td * td * (3 - 2 * td), 6 * td * (1 - td)      # the map of the panel nodes
 
+    def wells(cs, pcs, b):
+        return jax.lax.map(lambda b: _wells(cs, pcs, h, b, iota, dG, diota, nstart, ramp * L, nwell, nquad, sign,
+                                            scale, bud.n_split), b, batch_size=bud.pitch_batch)
+
     def gamma_c_line(alpha):
         cs, pcs, Bn, ta, tb = line_data(alpha)
         edges, live = levels(cs[0], Bn, ta, tb)
         lo, hi = edges[:-1], edges[1:]
         bq = jnp.where(live[:, None], lo[:, None] + (hi - lo)[:, None] * sg, jax.lax.stop_gradient(0.5 * (edges[0] + edges[-1])))
-        (win, vt, Nn, Dn, _), over = jax.vmap(lambda b: _wells(cs, pcs, h, b, iota, dG, diota, nstart, ramp * L,
-                                                                nwell, nquad, sign, scale, bud.n_split))(bq.ravel())
+        (win, vt, Nn, Dn, _), over = wells(cs, pcs, bq.ravel())
         npanel = lo.shape[0]
         sh = lambda a: a.reshape(npanel, bud.n_pitch, nwell)
         okp = jnp.all(sh(vt) > 0, axis=1)                          # well present at every node of the panel
@@ -272,8 +277,7 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
     def alpha_line(a):
         # wells at the panel nodes, then the dense pitch rule: gamma_c* has narrow resonances where D = 0
         cs, pcs, *_ = line_data(a)
-        (win, vt, Nn, Dn, mid), over = jax.vmap(lambda b: _wells(cs, pcs, h, b, iota, dG, diota, nstart,
-                                                                  ramp * L, nwell, nquad, sign, scale, bud.n_split))(bl)
+        (win, vt, Nn, Dn, mid), over = wells(cs, pcs, bl)
         sh = lambda x: x.reshape(npan, nA, nwell)
         okp = jnp.all(sh(vt) > 0, axis=1)
         dn = lambda x: (jnp.einsum("mq,pqw->pmw", PA, sh(x)) * okp[:, None, :]).reshape(nlev, nwell)
