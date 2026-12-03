@@ -289,7 +289,24 @@ Fast-ion proxies
   :math:`\Gamma_\alpha` = 1.4e-3, against 1e-2 and 0.2 for a rippled field;
 - :math:`\Gamma_\alpha` never exceeds the trapped fraction;
 - forward mode against central differences for both proxies, and a bound on
-  the second differences of :math:`\Gamma_\alpha` along a scan.
+  the second differences of :math:`\Gamma_\alpha` along a scan;
+- the well slots: on :math:`B = 1 + 0.05\cos(4 n_{fp}\varphi)` the count is
+  :math:`4 n_{fp}` wells per transit at one pitch, and on a field with that
+  ripple the slots sized by :func:`neo_jax.size_budget` give the value of a
+  budget with spare slots, while the default slots under ``jit`` return NaN.
+
+The kernels hold a fixed number of well slots per pitch so that shapes stay
+static under ``jit`` and ``grad``; the definitions sum over every well of a
+line (Nemov et al. 2008; Velasco et al. 2021), so a well that does not fit is
+signalled, never dropped: on concrete data an unset ``max_wells`` is raised to
+the most wells that start on a line at one pitch, a smaller explicit value
+raises ``ValueError``, and under a trace a line with more wells than slots
+returns NaN. A field with about four wells per period and nfp = 2 needs 28
+slots against the default 20; the CPU time grows by about 0.14 s per slot on
+that case (6.7 s at 20, 9.0 s at 36, 13.3 s at 64). ``max_critical`` is not
+sized: beyond it the critical values are thinned, which moves
+:math:`\Gamma_c` by 0.75% on that case and doubles the time if raised from
+56 to 121.
 
 Through the VMEX equilibrium solve (reverse mode against re-solved central
 differences, four boundary coefficients): :math:`\Gamma_c` within 0.05-0.3% on
