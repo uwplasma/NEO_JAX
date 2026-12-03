@@ -261,30 +261,49 @@ def _surface(amp, xm, xn, iota, cur, G, nfp, bud, ramp=0.25):
 
 
 
+def _value(x):
+    """``x`` as numpy, through the primal of a ``grad``/``jvp`` tracer; ``None`` under ``jit``."""
+    try:
+        return np.asarray(x)
+    except (jax.errors.TracerArrayConversionError, jax.errors.ConcretizationTypeError):
+        try:
+            from jax._src.core import to_concrete_value
+        except ImportError:
+            return None
+        v = to_concrete_value(x)
+        return None if v is None else np.asarray(v)
+
+
+@jax.jit
+def _piece_ends(amp, xm, xn, iota, alpha, phi):
+    """``|B|`` at the ends of the monotone pieces of the kernels' Hermite lines, (row, line, piece + 1)."""
+    h, n = phi[1], phi.shape[0] - 1
+
+    def line(a, c, io):
+        Bn, Bt, Bp = _series(c, xm, xn, a + io * phi, phi)
+        cB = _cubic(Bn, Bp + io * Bt, h)
+        return jnp.append(_peval(cB[:, None], jnp.stack([jnp.zeros(n), *_stationary(cB)], -1)).ravel(), Bn[-1])
+
+    return jax.lax.map(lambda r: jax.vmap(line, (0, None, None))(alpha, *r), (amp, iota))
+
+
 def size_budget(booz: BoozerData, budget):
     """``budget`` (a :class:`RippleBudget` or :class:`~neo_jax.fastion.FastIonBudget`) with an unset ``max_wells``
     raised, where the concrete field needs it, to the most wells of the Hermite ``|B|`` that start in the window of
     one of its lines at any one pitch, so no pitch overflows (the value is unchanged: empty slots add nothing).  A
-    ``max_wells`` set below that count raises ``ValueError``.  Under a trace nothing can be counted and ``budget`` is
-    returned as it is: call it on concrete data before ``jax.jit``."""
-    try:
-        amp = np.asarray(booz.bmnc) - 1j * (0 if booz.bmns is None else np.asarray(booz.bmns))
-        iota = np.asarray(booz.iota)
-    except (jax.errors.TracerArrayConversionError, jax.errors.ConcretizationTypeError):
+    ``max_wells`` set below that count raises ``ValueError``.  Under ``jax.grad``/``jvp`` outside ``jit`` the count
+    uses the primal values; under ``jit`` nothing can be counted and ``budget`` is returned as it is, so call it on
+    concrete data before ``jax.jit``."""
+    amp, iota = _value(booz.bmnc), _value(booz.iota)
+    if amp is None or iota is None or (booz.bmns is not None and _value(booz.bmns) is None):
         return budget
+    amp = amp - 1j * (0 if booz.bmns is None else _value(booz.bmns))
     nfp, nturn, nper = int(booz.nfp), budget.n_transits, budget.nodes_per_period
     n = nfp * (nturn + budget.n_extension) * nper
     h = 2 * np.pi * (nturn + budget.n_extension) / n
-    phi = jnp.arange(n + 1) * h
-    xm, xn = np.asarray(booz.ixm, float), np.asarray(booz.ixn, float)
-
-    def line(alpha, a, io):     # |B| at the ends of the monotone pieces of the kernels' Hermite line
-        Bn, Bt, Bp = _series(a, xm, xn, alpha + io * phi, phi)
-        cB = _cubic(Bn, Bp + io * Bt, h)
-        return jnp.append(_peval(cB[:, None], jnp.stack([jnp.zeros(n), *_stationary(cB)], -1)).ravel(), Bn[-1])
-
-    alpha = (jnp.arange(budget.n_lines) + 0.5) * 2 * jnp.pi / budget.n_lines
-    v = jax.lax.map(lambda r: jax.vmap(line, (0, None, None))(alpha, *r), (jnp.asarray(amp), jnp.asarray(iota)))
+    alpha = (np.arange(budget.n_lines) + 0.5) * 2 * np.pi / budget.n_lines
+    v = _piece_ends(jnp.asarray(amp), np.asarray(booz.ixm, float), np.asarray(booz.ixn, float), jnp.asarray(iota),
+                    alpha, np.arange(n + 1) * h)
     wells = 0
     for p in np.asarray(v).reshape(-1, v.shape[-1])[:, :3 * nfp * nturn * nper + 1]:
         hi, lo = p[:-1], p[1:]          # a well starts at pitch b on a falling piece with lo < b <= hi

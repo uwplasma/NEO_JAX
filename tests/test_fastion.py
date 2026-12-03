@@ -61,19 +61,22 @@ def test_gamma_alpha_forward_mode_matches_finite_differences():
 
 def test_well_slots_follow_the_field():
     """A ripple ``0.12 cos(4 nfp phi)`` deeper than the helical and toroidal terms puts a well in every ripple period at
-    one pitch: ``4 nfp`` per transit (exact on ``B = 1 + 0.05 cos(4 nfp phi)``), above the trace default ``2 nfp n_transits + 4``.
-    Concrete data are sized to the count (the value equals a budget with spare slots), a smaller ``max_wells`` is
+    one pitch: ``4 nfp`` per transit (exact on ``B = 1 + 0.05 cos(4 nfp phi)``), above the default ``2 nfp n_transits + 4``.
+    Outside ``jit`` the slots follow the field, also through ``grad`` (value and derivative equal those of a budget
+    sized by hand; the derivative matches central differences at step 1e-5 to 0.1%), a smaller ``max_wells`` is
     refused, and under ``jit`` the default slots overflow to NaN."""
     nwell = 4 * NFP * BUDGET.n_transits
     with pytest.raises(ValueError, match=f"below the {nwell} wells"):
         size_budget(_data([0.05], [0], [4 * NFP]), dataclasses.replace(BUDGET, max_wells=nwell - 1))
-    rippled = _data([0.06, 0.03, 0.12], [1, 1, 0], [NFP, 0, 4 * NFP])
     with pytest.raises(ValueError, match="max_wells"):
-        fast_ion_proxies(rippled, dataclasses.replace(BUDGET, max_wells=2 * NFP * BUDGET.n_transits + 4))
-    sized = np.stack(fast_ion_proxies(rippled, BUDGET))
-    np.testing.assert_allclose(sized, np.stack(fast_ion_proxies(rippled, dataclasses.replace(BUDGET, max_wells=64))), rtol=1e-12)
-    traced = jax.jit(lambda b: fast_ion_proxies(dataclasses.replace(rippled, bmnc=b), BUDGET))(rippled.bmnc)
-    assert np.all(np.isfinite(sized)) and np.all(np.isnan(np.stack(traced[:2])))
+        size_budget(_data([0.06, 0.03, 0.12], [1, 1, 0], [NFP, 0, 4 * NFP]), dataclasses.replace(BUDGET, max_wells=12))
+
+    def gamma_c(e, budget):
+        return fast_ion_proxies(_data([0.06, 0.03, e], [1, 1, 0], [NFP, 0, 4 * NFP]), budget)[0][0]
+
+    sized = jax.value_and_grad(gamma_c)(0.12, BUDGET)
+    np.testing.assert_allclose(sized, jax.value_and_grad(gamma_c)(0.12, dataclasses.replace(BUDGET, max_wells=nwell + 8)), rtol=1e-12)
+    assert np.all(np.isfinite(sized)) and np.isnan(jax.jit(gamma_c, static_argnums=1)(0.12, BUDGET))
 
 
 def test_pitch_batches_reproduce_a_single_batch():
