@@ -247,7 +247,7 @@ def test_surface_schedule_reaches_numerical_kernel(monkeypatch, sequential, sour
         source = {target: np.asarray(getattr(data, name)) for name, target in names.items()}
         source.update(nfp_b=data.nfp, s_b=np.asarray(data.es))
     seen = []
-    def capture(booz, indices, *args, sequential=None):
+    def capture(booz, indices, *args, sequential=None, reverse_mode=False):
         seen.append(sequential)
         return (jnp.ones(indices.shape),) * 9 + (booz.es[indices], booz.iota[indices],
                                                jnp.ones(indices.shape), jnp.ones(indices.shape))
