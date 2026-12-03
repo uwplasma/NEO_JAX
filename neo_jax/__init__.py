@@ -19,7 +19,7 @@ from ._version import __version__
 from .api import load_boozmn, run_boozer, run_booz_xform, run_boozmn, run_neo
 from .config import NeoConfig
 from .fastion import FastIonBudget, fast_ion_proxies
-from .ripple import RippleBudget, effective_ripple_3_2
+from .ripple import RippleBudget, effective_ripple_3_2, size_budget
 from .data_models import BoozerData, NeoInputs, NeoOutputs, VmecData
 from .driver import run_neo_from_boozer, run_neo_from_boozmn
 from .fixtures import ncsx_boozmn_path, resolve_external_fixture
@@ -47,6 +47,7 @@ __all__ = [
     "RippleBudget",
     "effective_ripple_3_2",
     "fast_ion_proxies",
+    "size_budget",
     "NeoResults",
     "NeoSurfaceResult",
     "neo_outputs_to_results",

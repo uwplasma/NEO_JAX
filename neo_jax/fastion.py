@@ -45,7 +45,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from .data_models import BoozerData
-from .ripple import _cubic, _gl, _peval, _root_v, _series, _smooth_step, _stationary
+from .ripple import _cubic, _gl, _peval, _root_v, _series, _smooth_step, _stationary, size_budget
 
 __all__ = ["FastIonBudget", "fast_ion_proxies"]
 
@@ -58,7 +58,8 @@ class FastIonBudget:
     ``nodes_per_period`` Hermite nodes per field period, ``n_pitch`` Gauss nodes on each of the
     critical-value panels and of ``n_panel`` extra equispaced panels, ``n_well`` nodes per well,
     ``n_level`` shared pitch levels and ``threshold_width`` for ``Gamma_alpha``; ``pitch_batch`` pitch values
-    of a line are evaluated together (bounds the memory of the well arrays)."""
+    of a line are evaluated together (bounds the memory of the well arrays); ``max_wells`` and ``max_critical`` as in
+    :class:`~neo_jax.ripple.RippleBudget`."""
 
     n_lines: int = 16
     n_transits: int = 4
@@ -314,10 +315,11 @@ def fast_ion_proxies(booz: BoozerData, budget: FastIonBudget | None = None):
     r"""``(Gamma_c, Gamma_alpha, f_trapped)`` on the interior rows ``2 .. n-3`` of ``booz`` (traceable).
 
     ``booz`` holds consecutive surfaces; each target row uses itself and its two neighbours on each side
-    for the radial derivatives.  ``ixm`` and ``ixn`` must be concrete.  A row that overflows the well
-    slots returns NaN.  See the module docstring for the definitions.
+    for the radial derivatives.  ``ixm`` and ``ixn`` must be concrete.  On concrete data an unset ``max_wells``
+    is raised to the field (:func:`~neo_jax.ripple.size_budget`); under a trace a row with more wells than
+    its slots returns NaN.  See the module docstring for the definitions.
     """
-    bud = budget or FastIonBudget()
+    bud = size_budget(booz, budget or FastIonBudget())
     bmnc = jnp.asarray(booz.bmnc)
     bmns = 0 * bmnc if booz.bmns is None else jnp.asarray(booz.bmns)
     amp = bmnc - 1j * bmns

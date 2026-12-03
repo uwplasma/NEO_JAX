@@ -46,7 +46,7 @@ and against ``xneo`` and DESC (``docs/validation.rst``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -55,7 +55,7 @@ import jax.numpy as jnp
 
 from .data_models import BoozerData
 
-__all__ = ["RippleBudget", "effective_ripple_3_2"]
+__all__ = ["RippleBudget", "effective_ripple_3_2", "size_budget"]
 
 
 @dataclass(frozen=True)
@@ -67,9 +67,10 @@ class RippleBudget:
     ``nodes_per_period`` Hermite nodes per field period; ``n_pitch`` Gauss nodes per
     interval between critical values of ``|B|``; ``n_well`` Gauss nodes per well;
     ``n_surface`` points per direction for ``B_max``, ``<|grad psi|>`` and ``V'``.
-    ``max_wells`` (default ``2 nfp n_transits + 4``) caps the wells that start at one pitch
-    (more returns NaN); ``max_critical`` (default ``4 nfp (n_transits + n_extension)``) caps
-    the critical values per line, thinned evenly in rank beyond it. ``line_batch`` lines are
+    ``max_wells`` (default ``2 nfp n_transits + 4``, raised to the field on concrete data by
+    :func:`size_budget`) caps the wells that start at one pitch (more returns NaN); ``max_critical``
+    (default ``4 nfp (n_transits + n_extension)``) caps the critical values per line, thinned evenly
+    in rank beyond it. ``line_batch`` lines are
     evaluated together (a speed against memory trade: 1.4x on rotating ellipses, 1.5x more memory).
     """
 
@@ -260,6 +261,61 @@ def _surface(amp, xm, xn, iota, cur, G, nfp, bud, ramp=0.25):
 
 
 
+def _value(x):
+    """``x`` as numpy, through the primal of a ``grad``/``jvp`` tracer; ``None`` under ``jit``."""
+    try:
+        return np.asarray(x)
+    except (jax.errors.TracerArrayConversionError, jax.errors.ConcretizationTypeError):
+        try:
+            from jax._src.core import to_concrete_value
+        except ImportError:
+            return None
+        v = to_concrete_value(x)
+        return None if v is None else np.asarray(v)
+
+
+@jax.jit
+def _piece_ends(amp, xm, xn, iota, alpha, phi):
+    """``|B|`` at the ends of the monotone pieces of the kernels' Hermite lines, (row, line, piece + 1)."""
+    h, n = phi[1], phi.shape[0] - 1
+
+    def line(a, c, io):
+        Bn, Bt, Bp = _series(c, xm, xn, a + io * phi, phi)
+        cB = _cubic(Bn, Bp + io * Bt, h)
+        return jnp.append(_peval(cB[:, None], jnp.stack([jnp.zeros(n), *_stationary(cB)], -1)).ravel(), Bn[-1])
+
+    return jax.lax.map(lambda r: jax.vmap(line, (0, None, None))(alpha, *r), (amp, iota))
+
+
+def size_budget(booz: BoozerData, budget):
+    """``budget`` (a :class:`RippleBudget` or :class:`~neo_jax.fastion.FastIonBudget`) with an unset ``max_wells``
+    raised, where the concrete field needs it, to the most wells of the Hermite ``|B|`` that start in the window of
+    one of its lines at any one pitch, so no pitch overflows (the value is unchanged: empty slots add nothing).  A
+    ``max_wells`` set below that count raises ``ValueError``.  Under ``jax.grad``/``jvp`` outside ``jit`` the count
+    uses the primal values; under ``jit`` nothing can be counted and ``budget`` is returned as it is, so call it on
+    concrete data before ``jax.jit``."""
+    amp, iota = _value(booz.bmnc), _value(booz.iota)
+    if amp is None or iota is None or (booz.bmns is not None and _value(booz.bmns) is None):
+        return budget
+    amp = amp - 1j * (0 if booz.bmns is None else _value(booz.bmns))
+    nfp, nturn, nper = int(booz.nfp), budget.n_transits, budget.nodes_per_period
+    n = nfp * (nturn + budget.n_extension) * nper
+    h = 2 * np.pi * (nturn + budget.n_extension) / n
+    alpha = (np.arange(budget.n_lines) + 0.5) * 2 * np.pi / budget.n_lines
+    v = _piece_ends(jnp.asarray(amp), np.asarray(booz.ixm, float), np.asarray(booz.ixn, float), jnp.asarray(iota),
+                    alpha, np.arange(n + 1) * h)
+    wells = 0
+    for p in np.asarray(v).reshape(-1, v.shape[-1])[:, :3 * nfp * nturn * nper + 1]:
+        hi, lo = p[:-1], p[1:]          # a well starts at pitch b on a falling piece with lo < b <= hi
+        hi, lo = np.sort(hi[hi > lo]), np.sort(lo[hi > lo])
+        wells = max(wells, int((np.searchsorted(lo, hi) - np.searchsorted(hi, hi)).max(initial=0)))
+    if budget.max_wells is not None and budget.max_wells < wells:
+        raise ValueError(f"max_wells = {budget.max_wells} is below the {wells} wells that start on a field line "
+                         "at one pitch; raise it or leave it unset")
+    default = 2 * nfp * nturn + 4
+    return budget if budget.max_wells or wells < default else replace(budget, max_wells=4 * (wells // 4 + 1))
+
+
 def effective_ripple_3_2(booz: BoozerData, budget: RippleBudget | None = None):
     r"""``epsilon_eff**(3/2)`` on every surface of ``booz`` (traceable, forward and reverse mode).
 
@@ -267,9 +323,10 @@ def effective_ripple_3_2(booz: BoozerData, budget: RippleBudget | None = None):
     equilibrium, sine spectra; ``ixm`` and ``ixn`` must be concrete arrays).  The radial dependence
     is the caller's: evaluate on the surfaces wanted, or interpolate linearly in ``s`` between
     neighbouring ones.  For the effective ripple itself use ``effective_ripple_3_2(...) ** (2 / 3)``.
-    A surface that overflows ``RippleBudget.max_wells`` returns NaN.
+    On concrete data an unset ``RippleBudget.max_wells`` is raised to the field (:func:`size_budget`); under
+    a trace a surface with more wells than its slots returns NaN.
     """
-    bud = budget or RippleBudget()
+    bud = size_budget(booz, budget or RippleBudget())
     rmnc = jnp.asarray(booz.rmnc)
     opt = lambda name: 0 * rmnc if getattr(booz, name) is None else jnp.asarray(getattr(booz, name))  # noqa: E731
     to_p = -2.0 * jnp.pi / booz.nfp                 # BoozerData stores NEO's p * (-nfp / 2 pi)

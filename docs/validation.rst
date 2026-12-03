@@ -289,7 +289,30 @@ Fast-ion proxies
   :math:`\Gamma_\alpha` = 1.4e-3, against 1e-2 and 0.2 for a rippled field;
 - :math:`\Gamma_\alpha` never exceeds the trapped fraction;
 - forward mode against central differences for both proxies, and a bound on
-  the second differences of :math:`\Gamma_\alpha` along a scan.
+  the second differences of :math:`\Gamma_\alpha` along a scan;
+- the well slots: on :math:`B = 1 + 0.05\cos(4 n_{fp}\varphi)` the count is
+  :math:`4 n_{fp}` wells per transit at one pitch; on a field with that
+  ripple the value and ``grad`` with unset ``max_wells`` equal those of a
+  budget sized by hand, while the default slots under ``jit`` return NaN.
+
+The kernels hold a fixed number of well slots per pitch so that shapes stay
+static under ``jit`` and ``grad``. The definitions sum over every well of a
+line (Nemov et al. 2008; Velasco et al. 2021), so a well that does not fit is
+signalled, never dropped. :func:`neo_jax.ripple.size_budget` counts the most
+wells that start on a line at one pitch from the concrete field (also from
+the primal values under ``grad`` or ``jvp`` outside ``jit``) and raises an
+unset ``max_wells`` to it; an explicit value below the count raises
+``ValueError``; under ``jit`` the budget applies as given and a line with more
+wells than slots returns NaN. A field with about four wells per period and
+nfp = 2 needs 28 slots against the default 20. On the CPU of a 36-core
+workstation the fast-ion kernel takes 6.6 s with 20 slots, 8.0 s with 28 and
+10.7 s with 48 (0.49, 0.65 and 1.00 s on one RTX A4000), and the count itself
+under 0.1 s once compiled. A bound taken from the mode table alone (largest
+:math:`|n - \iota m|` per transit) would give 94 slots for that field, an
+estimated 2.6 times the default time, which is why the slots follow the field instead.
+``max_critical`` is not sized: beyond it the critical values are thinned,
+which moves :math:`\Gamma_c` by 0.75% on that case, and raising it from 56
+to 121 doubles the time.
 
 Through the VMEX equilibrium solve (reverse mode against re-solved central
 differences, four boundary coefficients): :math:`\Gamma_c` within 0.05-0.3% on
