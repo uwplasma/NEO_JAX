@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.3.0 - 2026-12-03
+
+- Size the well slots of `fast_ion_proxies` and `effective_ripple_3_2` to the field: on concrete data, and under
+  `grad`/`jvp` outside `jit`, an unset `max_wells` is raised to the most wells that start on a line at one pitch
+  (`neo_jax.size_budget`); an explicit value below that count raises `ValueError`. Under `jit` an overflowing line
+  returns NaN. Values are unchanged where the default slots are enough (#38).
+- Evaluate the fast-ion well integrals in batches of pitch values (`FastIonBudget.pitch_batch`), which bounds the
+  memory of the well arrays; values and derivatives do not depend on the batch size (#37).
+- Reverse-mode derivatives of the effective ripple through `run_neo` with bounded memory
+  (`NeoConfig.reverse_mode`) (#24).
+- Expose surface scheduling in `NeoConfig.sequential` (#15).
+- Fit and evaluate the surface splines with SOLVAX; `solvax>=0.37.0` is a core dependency (#35).
+
 ## v1.2.0 - 2026-11-24
 
 - Add `neo_jax.effective_ripple_3_2` and `RippleBudget`: Nemov's effective ripple as bounce integrals along
