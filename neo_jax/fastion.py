@@ -224,8 +224,9 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
     sd, dsd = td * td * (3 - 2 * td), 6 * td * (1 - td)      # the map of the panel nodes
 
     def wells(cs, pcs, b):
-        return jax.lax.map(lambda b: _wells(cs, pcs, h, b, iota, dG, diota, nstart, ramp * L, nwell, nquad, sign,
-                                            scale, bud.n_split), b, batch_size=bud.pitch_batch)
+        # checkpointed batches: reverse mode keeps only the pitch values of each batch, not its (pitch, well, node) arrays
+        return jax.lax.map(jax.checkpoint(lambda b: _wells(cs, pcs, h, b, iota, dG, diota, nstart, ramp * L, nwell, nquad,
+                                                           sign, scale, bud.n_split)), b, batch_size=bud.pitch_batch)
 
     def gamma_c_line(alpha):
         cs, pcs, Bn, ta, tb = line_data(alpha)
@@ -244,7 +245,7 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
         return jnp.sum(wpd * (wv * gam**2).sum(-1)), over.any()
 
     alpha = (jnp.arange(bud.n_lines) + 0.5) * 2 * jnp.pi / bud.n_lines
-    S, over_c = jax.lax.map(jax.checkpoint(gamma_c_line), alpha)
+    S, over_c = jax.lax.map(gamma_c_line, alpha)
     gamma_c = jnp.pi / (8 * jnp.sqrt(2.0)) * S.mean() / norm
 
     # Gamma_alpha: the panels are bounded by the critical levels of every line (so the well topology of all
@@ -284,28 +285,42 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
         dn = lambda x: (jnp.einsum("mq,pqw->pmw", PA, sh(x)) * okp[:, None, :]).reshape(nlev, nwell)
         return dn(win * vt), dn(Nn), dn(Dn), a + iota * dn(mid), over.any(), dn(win)
 
-    wv, Nn, Dn, lab, over_a, wn = jax.lax.map(jax.checkpoint(alpha_line), alpha)      # (line, level, well)
-    on = wv > 0
-    gam = jnp.where(on, (2 / jnp.pi) * jnp.arctan2(jnp.where(on, Nn, 1.0), jnp.abs(jnp.where(on, Dn, 1.0))), 0.0)
-    # smooth sign of the precession: a hard sign would drop the jump at D = 0 from the gradient
-    direction = jnp.where(on, -sign * Dn / jnp.sqrt(jnp.where(on, Dn**2 + Nn**2, 1.0)), 0.0)
-    u = jnp.mod(lab / (2 * jnp.pi) * nb, nb)
-    i0 = jnp.floor(u).astype(int)
-    t = u - i0
-    cub = (1 - t) ** 3 / 6, (3 * t**3 - 6 * t**2 + 4) / 6, (-3 * t**3 + 3 * t**2 + 3 * t + 1) / 6, t**3 / 6
-    ij = [(i0 + j - 1) % nb for j in range(4)]                  # cubic B-spline (C2) weights on the periodic alpha grid
-    lv = jnp.broadcast_to(jnp.arange(nlev)[None, :, None], i0.shape)
+    wv, Nn, Dn, lab, over_a, wn = jax.lax.map(alpha_line, alpha)      # (line, level, well)
+    lv = jnp.broadcast_to(jnp.arange(nlev)[:, None], wv.shape[1:])
 
-    def binned(v):          # summed over lines and wells
-        return sum(jnp.zeros((nlev, nb)).at[lv, i].add(v * c) for i, c in zip(ij, cub))
+    def events(line):
+        """Per line: ``gamma*``, the precession direction and the cubic B-spline (C2) bins and weights of each
+        well on the periodic alpha grid."""
+        wv, Nn, Dn, lab, wn = line
+        on = wv > 0
+        gam = jnp.where(on, (2 / jnp.pi) * jnp.arctan2(jnp.where(on, Nn, 1.0), jnp.abs(jnp.where(on, Dn, 1.0))), 0.0)
+        # smooth sign of the precession: a hard sign would drop the jump at D = 0 from the gradient
+        direction = jnp.where(on, -sign * Dn / jnp.sqrt(jnp.where(on, Dn**2 + Nn**2, 1.0)), 0.0)
+        u = jnp.mod(lab / (2 * jnp.pi) * nb, nb)
+        i0 = jnp.floor(u).astype(int)
+        t = u - i0
+        cub = (1 - t) ** 3 / 6, (3 * t**3 - 6 * t**2 + 4) / 6, (-3 * t**3 + 3 * t**2 + 3 * t + 1) / 6, t**3 / 6
+        return gam, direction, [(i0 + j - 1) % nb for j in range(4)], cub, jnp.where(on, wn, 0.0)
 
-    present = jnp.where(on, wn, 0.0)
-    fw, bw, anyin = _first_event(binned(present * _step(gam, bud.threshold_width)).T,
-                                 binned(present * _step(-gam, bud.threshold_width)).T, bud.hazard)
-    plus = 0.5 * (1.0 + direction)
-    per_well = (plus * sum(fw[i, lv] * c for i, c in zip(ij, cub)) + (1.0 - plus) * sum(bw[i, lv] * c for i, c in zip(ij, cub))) * anyin[lv]
+    # one line at a time (checkpointed): the (level, well) arrays of all lines together dominate the memory
+    def deposit(line):
+        gam, _, ij, cub, present = events(line)
+        binned = lambda v: sum(jnp.zeros((nlev, nb)).at[lv, i].add(v * c) for i, c in zip(ij, cub))
+        return binned(present * _step(gam, bud.threshold_width)), binned(present * _step(-gam, bud.threshold_width))
+
+    lines = (wv, Nn, Dn, lab, wn)
+    mo, mi = (m.sum(0) for m in jax.lax.map(jax.checkpoint(deposit), lines))
+    fw, bw, anyin = _first_event(mo.T, mi.T, bud.hazard)
+
+    def lost(line):
+        _, direction, ij, cub, _ = events(line)
+        plus = 0.5 * (1.0 + direction)
+        per_well = (plus * sum(fw[i, lv] * c for i, c in zip(ij, cub))
+                    + (1.0 - plus) * sum(bw[i, lv] * c for i, c in zip(ij, cub))) * anyin[lv]
+        return jnp.sum(line[0] * per_well, -1)
+
     scale_a = 0.25 / (bud.n_lines * norm)
-    gamma_alpha = scale_a * jnp.sum(wl * jnp.sum(wv * per_well, (0, 2)))
+    gamma_alpha = scale_a * jnp.sum(wl * jax.lax.map(jax.checkpoint(lost), lines).sum(0))
     f_trapped = scale_a * jnp.sum(wl * jnp.sum(wv, (0, 2)))
     bad = over_c.any() | over_a.any()
     return (jnp.where(bad, jnp.nan, gamma_c), jnp.where(bad, jnp.nan, gamma_alpha), f_trapped)
