@@ -150,9 +150,11 @@ def _first_event(mo, mi, rate):
     first = rate * mo * jnp.where(tot > 1e-8, -jnp.expm1(-tot) / jnp.where(tot > 1e-8, tot, 1.0), 1.0 - 0.5 * tot)
     ar = jnp.arange(n)
 
-    def sweep(sg):
-        k = (ar[:, None] + sg * ar[None, :]) % n
-        return jnp.sum(first[k] * jnp.exp(-(jnp.cumsum(tot[k], axis=1) - tot[k])), axis=1)
+    def sweep(sg):          # bin by bin: an (n, n, level) array of all start and end bins is too large
+        def step(c, j):
+            k = (ar + sg * j) % n
+            return (c[0] + tot[k], c[1] + first[k] * jnp.exp(-c[0])), None
+        return jax.lax.scan(jax.checkpoint(step), (jnp.zeros_like(tot),) * 2, ar)[0][1]
 
     return sweep(1), sweep(-1), 1.0 - jnp.exp(-rate * mi.sum(0))
 
