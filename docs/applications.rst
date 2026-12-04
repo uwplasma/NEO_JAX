@@ -139,7 +139,7 @@ together and with it the peak memory: at the default budget on a four-period
 quasi-helical surface one value peaks at 4.1 GB on a CPU and its forward-mode
 tangent at 6.5 GB. Reverse mode recomputes each batch instead of storing its well
 arrays, and evaluates the :math:`\Gamma_\alpha` events one field line at a time: the
-gradient of :math:`\Gamma_\alpha` peaks at 5.9 GB.
+gradient of :math:`\Gamma_\alpha` peaks below 5 GB.
 
 Example: radial survey from a Boozer file
 -----------------------------------------
