@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3.1 - 2026-12-05
+
+- Bound the reverse-mode memory of `fast_ion_proxies`: each pitch batch is checkpointed, the `Gamma_alpha` event
+  deposit runs one field line at a time, and the first-event sum accumulates bin by bin. At the default budget on
+  one surface the gradient of `Gamma_alpha` through an equilibrium solve peaks at 4.9 GB on a CPU (29.5 GB
+  before) and 3.2 GB on an A100 (25.8 GB before); values are equal to round-off and gradients to 1e-10 (#40).
+
 ## v1.3.0 - 2026-12-03
 
 - Size the well slots of `fast_ion_proxies` and `effective_ripple_3_2` to the field: on concrete data, and under
