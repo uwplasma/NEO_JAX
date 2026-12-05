@@ -136,10 +136,12 @@ derivative: with 16 field lines the slope carries sampling noise, visible in
 panel (c), so use more lines when the gradient direction matters.
 ``FastIonBudget.pitch_batch`` sets how many pitch values of a field line are evaluated
 together and with it the peak memory: at the default budget on a four-period
-quasi-helical surface one value peaks at 4.1 GB on a CPU and its forward-mode
-tangent at 6.5 GB. Reverse mode recomputes each batch instead of storing its well
+quasi-helical surface one value peaks at 1.9 GB on a CPU and its forward-mode
+tangent at 3.3 GB. Reverse mode recomputes each batch instead of storing its well
 arrays, and evaluates the :math:`\Gamma_\alpha` events one field line at a time: the
-gradient of :math:`\Gamma_\alpha` peaks below 5 GB.
+gradient of :math:`\Gamma_\alpha` peaks at 4.5 GB, and at 4.9 GB on a CPU when it is
+taken through an equilibrium solve. Several surfaces are held together, so the
+peak grows with their number.
 
 Example: radial survey from a Boozer file
 -----------------------------------------
