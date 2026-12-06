@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.3.2 - 2026-12-05
+## v1.3.2 - 2026-12-06
 
 - `effective_ripple_3_2` gives the same value for either sign of `G + iota I`. A field stored with
   `G + iota I < 0` (B -> -B, a reversed toroidal angle, or W7-X as written by `booz_xform`) returned -0.0: every
