@@ -74,6 +74,10 @@ def resolve_boozmn_path(base: str | Path, extension: str | None = None) -> Path:
     """Resolve a boozmn file from a base name and optional extension."""
     path = Path(base)
     tried = [path, *(_extension_candidates(path, extension) if extension else [])]
+    if path.suffix != ".nc":
+        tried.append(path.with_suffix(".nc"))
+    if path.name != "boozmn":
+        tried += [Path("boozmn"), Path("boozmn.nc")]
     if path.exists():
         return path
 

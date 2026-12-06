@@ -44,7 +44,6 @@ jobs:
           uv venv "$VIRTUAL_ENV"
           uv pip install ".[dev]" pytest-xdist
       - name: Install VMEX integration dependencies
-        if: matrix.python-version != '3.10'
         run: |
           uv pip install "vmex>=0.11.6"
       - name: Run tests
