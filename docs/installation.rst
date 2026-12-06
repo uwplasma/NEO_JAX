@@ -38,7 +38,7 @@ dependency), so every uwplasma code shares one parser.
 Optional pipeline dependencies
 ------------------------------
 
-VMEX→Boozer→NEO requires Python 3.11+, VMEX 0.11.6+ and booz_xform_jax 0.4.3+.
+VMEX→Boozer→NEO requires VMEX 0.11.6+ (0.13+ on Python 3.10) and booz_xform_jax 0.4.3+.
 Install the pipeline extra:
 
 .. code-block:: bash
