@@ -43,7 +43,11 @@ class ControlParams:
 
 def _read_lines(path: Path) -> List[str]:
     lines: List[str] = []
-    for raw in path.read_text().splitlines():
+    try:
+        text = path.read_text()
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path} is not a text NEO control file (neo_in.<ext>)") from exc
+    for raw in text.splitlines():
         line = raw.strip()
         if line:
             lines.append(line)
@@ -141,4 +145,4 @@ def read_control(path: str | Path) -> ControlParams:
         except (ValueError, IndexError) as exc:
             last_err = exc
             continue
-    raise ValueError(f"Failed to parse control file {path}") from last_err
+    raise ValueError(f"Failed to parse control file {path}: {last_err}") from last_err

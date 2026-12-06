@@ -164,7 +164,9 @@ overrides:
 - ``--output``: override the main output file name
 - ``--jax``: prefer the JAX backend when compatible
 - ``--no-jax``: force the Python backend
-- ``--verbose``: print extra progress information
+- ``--verbose``: print extra progress information, and the full traceback when an
+  input file, option or optional package is missing (without it the CLI prints
+  one line naming what is missing and how to supply it, and exits with status 1)
 - ``--quiet``: suppress the default NEO_JAX progress messages
 
 Debugging aids
