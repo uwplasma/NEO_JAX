@@ -109,7 +109,17 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--quiet", action="store_true", help="Suppress NEO_JAX progress messages")
     parser.set_defaults(jax=True)
     args = parser.parse_args(argv)
+    try:
+        return _run(args)
+    except (OSError, ValueError, KeyError, ImportError) as exc:
+        if args.verbose:
+            raise
+        message = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
+        parser.exit(1, f"{parser.prog}: error: {message}\n"
+                       "(rerun with --verbose for the traceback)\n")
 
+
+def _run(args: argparse.Namespace) -> int:
     control_path = Path(args.control) if args.control else resolve_control_path(args.extension)
     control = read_control(control_path)
 

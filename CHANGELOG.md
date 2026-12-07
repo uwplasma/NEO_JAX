@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Missing or unusable inputs name what is missing and how to supply it: the CLI prints one line (the control
+  files and `boozmn` paths it looked for, `--control`/`--boozmn`) and exits with status 1, `--verbose` keeps the
+  traceback; a binary control file raises `ValueError`; the VMEX pipeline without VMEX raises `ImportError` with
+  the install command.
+- The `pipeline` extra installs VMEX on Python 3.10 too (VMEX 0.13 and later support it); CI runs the VMEX
+  pipeline tests on Python 3.10–3.12.
+
 ## v1.3.2 - 2026-12-06
 
 - `effective_ripple_3_2` gives the same value for either sign of `G + iota I`. A field stored with

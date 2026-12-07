@@ -12,6 +12,18 @@ from .api import run_neo
 from .config import NeoConfig
 
 
+def _require_vmex():
+    """Import VMEX, the optional equilibrium solver behind the VMEC pipeline."""
+    try:
+        import vmex
+    except ImportError as exc:
+        raise ImportError(
+            "This VMEC pipeline needs VMEX. "
+            'Install it with: pip install "neo-jax[pipeline]"'
+        ) from exc
+    return vmex
+
+
 def run_boozer_to_neo(
     booz_output: Mapping[str, Any],
     *,
@@ -130,6 +142,7 @@ def _resolve_vmec_wout(
     if hasattr(vmec_source, "runtime") and hasattr(vmec_source, "state"):
         return vmec_source.wout
 
+    _require_vmex()
     from vmex import VmecInput, optimize, read_wout
 
     if isinstance(vmec_source, (str, Path)):

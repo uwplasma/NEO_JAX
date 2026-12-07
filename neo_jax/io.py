@@ -28,7 +28,10 @@ def resolve_control_path(extension: Optional[str] = None) -> Path:
         path = Path("neo.in")
         if path.exists():
             return path
-        raise FileNotFoundError("neo.in not found")
+        raise FileNotFoundError(
+            "neo.in not found in the current directory; pass an extension (xneo <ext> reads "
+            "neo_param.<ext>, neo_param.in or neo_in.<ext>) or --control <file>"
+        )
 
     candidates = [
         Path(f"neo_param.{extension}"),
@@ -38,7 +41,11 @@ def resolve_control_path(extension: Optional[str] = None) -> Path:
     for candidate in candidates:
         if candidate.exists():
             return candidate
-    raise FileNotFoundError(f"No control file found for extension '{extension}'")
+    raise FileNotFoundError(
+        f"No control file found for extension '{extension}' (looked for "
+        f"{', '.join(str(c) for c in candidates)} in the current directory); "
+        "pass --control <file> to name it"
+    )
 
 
 def _extension_candidates(base: str | Path, extension: str) -> list[Path]:
@@ -66,6 +73,11 @@ def _extension_candidates(base: str | Path, extension: str) -> list[Path]:
 def resolve_boozmn_path(base: str | Path, extension: str | None = None) -> Path:
     """Resolve a boozmn file from a base name and optional extension."""
     path = Path(base)
+    tried = [path, *(_extension_candidates(path, extension) if extension else [])]
+    if path.suffix != ".nc":
+        tried.append(path.with_suffix(".nc"))
+    if path.name != "boozmn":
+        tried += [Path("boozmn"), Path("boozmn.nc")]
     if path.exists():
         return path
 
@@ -84,7 +96,10 @@ def resolve_boozmn_path(base: str | Path, extension: str | None = None) -> Path:
             if candidate.exists():
                 return candidate
 
-    raise FileNotFoundError(f"Boozmn file not found: {base}")
+    raise FileNotFoundError(
+        f"Boozmn file not found: {base} (looked for {', '.join(dict.fromkeys(map(str, tried)))}). "
+        "Create it with booz_xform_jax, or pass --boozmn <file> on the command line"
+    )
 
 
 def read_boozmn_metadata(path: str | Path) -> dict:
