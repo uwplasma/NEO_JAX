@@ -11,7 +11,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "ripple"
 NFP = 2
 
 
-def _torus(modes, iota=0.41, current=0.0, r=0.2, R0=5.0, shift=None):
+def _torus(modes, iota=0.41, current=0.0, r=0.2, R0=5.0, shift=None, nfp=NFP):
     """Large-aspect-ratio Boozer surface, |B| = 1 + sum a cos(m theta - n phi), circular section.
 
     ``shift = (c, d)`` rotates the Boozer angles, which produces the sine partners of every table.
@@ -29,8 +29,24 @@ def _torus(modes, iota=0.41, current=0.0, r=0.2, R0=5.0, shift=None):
         kwargs = dict(bmns=(-b * s)[None], rmns=(-rm * s)[None], zmnc=(zs * s)[None])
         b, rm, zs = b * c, rm * c, zs * c
     return BoozerData(rmnc=rm[None], zmns=zs[None], lmns=zero, bmnc=b[None], ixm=xm, ixn=xn, es=np.array([0.5]),
-                      iota=np.array([iota]), curr_pol=np.array([R0]), curr_tor=np.array([current]), nfp=NFP,
+                      iota=np.array([iota]), curr_pol=np.array([R0]), curr_tor=np.array([current]), nfp=nfp,
                       **({"lmnc": zero, **kwargs} if kwargs else {}))
+
+
+def _mirror(booz, field=1, angle=1):
+    """The same equilibrium with B -> field * B and phi -> angle * phi: (G, I) -> field * (angle G, I),
+    iota -> angle iota, n -> angle n, and the cylindrical angle shift p -> angle p."""
+    flip = lambda x: None if x is None else angle * np.asarray(x)  # noqa: E731
+    return BoozerData(**{**booz.__dict__, "ixn": angle * np.asarray(booz.ixn), "iota": angle * np.asarray(booz.iota),
+                         "curr_pol": field * angle * np.asarray(booz.curr_pol),
+                         "curr_tor": field * np.asarray(booz.curr_tor), "lmns": flip(booz.lmns), "lmnc": flip(booz.lmnc)})
+
+
+def _stack(*rows):
+    """The surfaces of ``rows`` (same modes) in one ``BoozerData``."""
+    shared = ("ixm", "ixn", "nfp")
+    return BoozerData(**{k: v if k in shared or v is None else np.concatenate([np.asarray(getattr(b, k)) for b in rows])
+                         for k, v in rows[0].__dict__.items()})
 
 
 def _eps(booz, budget=None):
@@ -62,6 +78,28 @@ def test_value_is_invariant_to_angle_shifts_and_field_scale():
     np.testing.assert_allclose(_eps(scaled), reference, rtol=1e-6)
 
 
+def test_value_is_independent_of_the_directions_of_b_and_phi():
+    """B -> -B and phi -> -phi give the same field (booz_xform files store either sign of G + iota I; W7-X has G < 0).
+    B -> -B leaves every bounce integral unchanged.  phi -> -phi maps the line at alpha of a stellarator-symmetric
+    field onto the line at -alpha, which is in the line set, so the value is the same to round-off; a non-symmetric
+    field is sampled on other lines and agrees to the discretization.  The sign may change from surface to surface;
+    a surface with G + iota I = 0 has no Boozer Jacobian and gives NaN.  An axisymmetric field has no ripple."""
+    modes = [(1, 0, -0.1), (1, NFP, -0.03), (2, NFP, 0.01)]
+    asym = _torus(modes, current=0.2, shift=(0.7, 0.4))
+    asym = BoozerData(**{**asym.__dict__, "bmns": asym.bmns + 0.01 * (asym.ixm == 2)})
+    cases = ((_torus(modes, current=0.2), 1e-10), (_torus([(1, 0, -0.1), (1, 1, -0.03)], current=0.2, nfp=1), 1e-10),
+             (asym, 2e-2))
+    for booz, rtol in cases:
+        singular = BoozerData(**{**booz.__dict__, "curr_pol": 0 * booz.curr_pol, "curr_tor": 0 * booz.curr_tor})
+        value, minus_b, nan = np.asarray(effective_ripple_3_2(_stack(booz, _mirror(booz, field=-1), singular)))
+        assert value > 0 and np.isnan(nan)
+        np.testing.assert_allclose(minus_b, value, rtol=1e-12)
+        np.testing.assert_allclose(effective_ripple_3_2(_stack(_mirror(booz, angle=-1), _mirror(booz, -1, -1))),
+                                   [value, value], rtol=rtol)
+    tokamak = _torus([(1, 0, -0.1)], current=0.2, nfp=1)
+    assert np.all(np.abs(effective_ripple_3_2(_stack(tokamak, _mirror(tokamak, field=-1)))) < 1e-10)
+
+
 def test_matches_fortran_xneo_neo_jax_and_desc_and_converges_in_the_budget():
     """QI spectrum (nfp 4, iota ~ -1.3, finite beta): xneo (128 x 128, 96 particles, 80 steps per period,
     acc_req 1e-3; NaN at the third surface, where the 64 x 64 run gives 4.5405e-4) and NEO_JAX at that
@@ -69,7 +107,8 @@ def test_matches_fortran_xneo_neo_jax_and_desc_and_converges_in_the_budget():
     (L=16, M=12, Y_B=192, 100 transits).  DESC differs by 30% on the QI spectrum because the equilibrium it fits
     is not in force balance (``docs/validation.rst``), so it is compared on the ellipse only."""
     qi = _fixture("boozer_nfp4_QI_finite_beta.npz")
-    values = np.asarray(effective_ripple_3_2(qi))
+    values, minus_b = np.split(np.asarray(effective_ripple_3_2(_stack(qi, _mirror(qi, field=-1)))), 2)
+    np.testing.assert_allclose(minus_b, values, rtol=1e-12)
     np.testing.assert_allclose(values, [5.1933e-4, 4.7918e-4, 4.5405e-4], rtol=0.03)
     np.testing.assert_allclose(values, [5.2224e-4, 4.7922e-4, 4.5097e-4], rtol=0.03)
     ref = np.asarray(effective_ripple_3_2(qi, RippleBudget(48, 6, 6, 48, 8, 64)))
@@ -81,19 +120,24 @@ def test_matches_fortran_xneo_neo_jax_and_desc_and_converges_in_the_budget():
 
 
 def test_gradient_forward_reverse_and_finite_difference_agree():
+    """For either direction of B: the derivative along a direction mirrored with the field is the same."""
     modes = [(1, 0, -0.1), (1, NFP, -0.03), (2, NFP, 0.01)]
-    booz = _torus(modes, current=0.2)
     budget = RippleBudget(n_lines=16, n_well=32)
+    seen = []
+    for sign in (1, -1):
+        booz = _mirror(_torus(modes, current=0.2), field=sign)
 
-    def f(a, iota, current):
-        return effective_ripple_3_2(BoozerData(**{**booz.__dict__, "bmnc": a[None], "iota": iota[None], "curr_tor": current[None]}), budget)[0]
+        def f(a, iota, current):
+            return effective_ripple_3_2(BoozerData(**{**booz.__dict__, "bmnc": a[None], "iota": iota[None], "curr_tor": current[None]}), budget)[0]
 
-    x0 = (jax.numpy.asarray(booz.bmnc[0]), jax.numpy.asarray(0.41), jax.numpy.asarray(0.2))
-    grads = jax.jit(jax.grad(f, argnums=(0, 1, 2)))(*x0)
-    direction = (jax.numpy.asarray(np.random.default_rng(1).normal(size=x0[0].size)) * 1e-2, 1.0, 1.0)
-    forward = jax.jvp(f, x0, direction)[1]
-    reverse = sum(float(np.vdot(g, t)) for g, t in zip(grads, direction))
-    np.testing.assert_allclose(forward, reverse, rtol=1e-9)
-    h = 1e-5
-    central = (f(*[x + h * t for x, t in zip(x0, direction)]) - f(*[x - h * t for x, t in zip(x0, direction)])) / (2 * h)
-    np.testing.assert_allclose(central, reverse, rtol=1e-4)
+        x0 = (jax.numpy.asarray(booz.bmnc[0]), jax.numpy.asarray(0.41), jax.numpy.asarray(sign * 0.2))
+        grads = jax.jit(jax.grad(f, argnums=(0, 1, 2)))(*x0)
+        direction = (jax.numpy.asarray(np.random.default_rng(1).normal(size=x0[0].size)) * 1e-2, 1.0, sign * 1.0)
+        forward = jax.jvp(f, x0, direction)[1]
+        reverse = sum(float(np.vdot(g, t)) for g, t in zip(grads, direction))
+        np.testing.assert_allclose(forward, reverse, rtol=1e-9)
+        h = 1e-5
+        central = (f(*[x + h * t for x, t in zip(x0, direction)]) - f(*[x - h * t for x, t in zip(x0, direction)])) / (2 * h)
+        np.testing.assert_allclose(central, reverse, rtol=1e-4)
+        seen.append(reverse)
+    np.testing.assert_allclose(seen[1], seen[0], rtol=1e-10)

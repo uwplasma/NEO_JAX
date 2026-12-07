@@ -19,7 +19,7 @@ J. Plasma Phys. 92(3), 2026, eq. 2.12, as in ``desc.compute._neoclassical``):
 
 with :math:`b = 1/\lambda`, :math:`B_0 = B_{\max}` of the surface (the NEO default
 ``ref_swi = 2``), :math:`R_0 = R_{00}` of the surface and :math:`\psi = \Phi/2\pi`.
-In Boozer coordinates :math:`\mathrm d\ell/B = (G+\iota I)\,\mathrm d\varphi/B^2` and
+In Boozer coordinates :math:`\mathrm d\ell/B = |G+\iota I|\,\mathrm d\varphi/B^2` and
 :math:`|\nabla\psi|\kappa_g = (G\,\partial_\theta B - I\,\partial_\varphi B)/(G+\iota I)`
 (grad-B curvature), so the integrals need only the Boozer spectrum of ``|B|``
 with ``iota``, ``G``, ``I``; ``<|grad psi|>`` and ``V' = 4 pi^2 <sqrt(g)>`` follow
@@ -214,7 +214,7 @@ def _surface(amp, xm, xn, iota, cur, G, nfp, bud, ramp=0.25):
     L, h = 2 * jnp.pi * nturn, 2 * jnp.pi * (nturn + bud.n_extension) / n
     nwell = bud.max_wells or 2 * nfp * nturn + 4
     ncrit = bud.max_critical or 4 * nfp * (nturn + bud.n_extension)
-    GI = G + iota * cur
+    GI = jnp.abs(G + iota * cur)                    # its sign flips with B -> -B or phi -> -phi
     # surface quantities on a (theta, field period) grid
     th = jnp.arange(nsurf) * 2 * jnp.pi / nsurf
     TH, PH = jnp.meshgrid(th, th / nfp, indexing="ij")

@@ -9,6 +9,12 @@
 - The `pipeline` extra installs VMEX on Python 3.10 too (VMEX 0.13 and later support it); CI runs the VMEX
   pipeline tests on Python 3.10–3.12.
 
+## v1.3.2 - 2026-12-06
+
+- `effective_ripple_3_2` gives the same value for either sign of `G + iota I`. A field stored with
+  `G + iota I < 0` (B -> -B, a reversed toroidal angle, or W7-X as written by `booz_xform`) returned -0.0: every
+  well was dropped. Values for `G + iota I > 0` are unchanged (#43).
+
 ## v1.3.1 - 2026-12-05
 
 - Bound the reverse-mode memory of `fast_ion_proxies`: each pitch batch is checkpointed, the `Gamma_alpha` event
