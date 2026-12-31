@@ -95,7 +95,7 @@ def _li383():
 
 @pytest.mark.parametrize("through_vmex", [False, True])
 def test_more_extrema_than_slots_under_jit_warns_and_stays_finite(through_vmex):
-    """VMEX's ``li383_low_res`` at s = 0.6 has 87 extrema on a line of 5 transits, against 60 default slots.  Under
+    """VMEX's ``li383_low_res`` at s = 0.6 has 87 extrema on a line of 5 transits, against 64 default slots.  Under
     ``jit`` (also through the jitted rows of VMEX) nearly equal pitch levels are left out: finite values near those of
     the sized budget, a warning and a finite gradient."""
     booz = _li383()
@@ -103,10 +103,10 @@ def test_more_extrema_than_slots_under_jit_warns_and_stays_finite(through_vmex):
     if through_vmex:
         adapter = pytest.importorskip("vmex.core.fastion")
         run = lambda b: adapter._proxies(dataclasses.replace(booz, bmnc=b), BUDGET, 0.6)
-    with pytest.warns(RuntimeWarning, match="more than max_critical = 60 extrema"):
+    with pytest.warns(RuntimeWarning, match="more than max_critical = 64 extrema"):
         value, grad = jax.jit(jax.value_and_grad(lambda b: jnp.ravel(run(b)[0])[0]))(booz.bmnc)
         jax.effects_barrier()
-    assert size_budget(booz, BUDGET).max_critical > 60 and np.all(np.isfinite(grad))
+    assert size_budget(booz, BUDGET).max_critical > 64 and np.all(np.isfinite(grad))
     np.testing.assert_allclose(value, fast_ion_proxies(booz, BUDGET)[0][0], rtol=0.05)
 
 

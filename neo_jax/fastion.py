@@ -61,9 +61,9 @@ class FastIonBudget:
     critical-value panels and of ``n_panel`` extra equispaced panels, ``n_well`` nodes on each piece of a well,
     ``n_level`` shared pitch levels and ``threshold_width`` for ``Gamma_alpha``; ``pitch_batch`` pitch values
     of a line are evaluated together (bounds the memory of the well arrays); ``max_wells`` as in
-    :class:`~neo_jax.ripple.RippleBudget`; ``max_critical`` (default ``4 nfp (n_transits + n_extension)``) caps the
-    extrema of ``|B|`` on a line at which the wells are cut and which bound the pitch panels (of more, the minima are not
-    cut and the panels leave out levels that nearly coincide, with a warning)."""
+    :class:`~neo_jax.ripple.RippleBudget`; ``max_critical`` (default ``4 nfp (n_transits + n_extension)``, at least 64)
+    caps the extrema of ``|B|`` on a line at which the wells are cut and which bound the pitch panels (of more, the minima
+    are not cut and the panels leave out levels that nearly coincide, with a warning)."""
 
     n_lines: int = 16
     n_transits: int = 4
@@ -204,7 +204,7 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
     nstart = nfp * nturn * nper
     L, h = 2 * jnp.pi * nturn, 2 * jnp.pi * (nturn + bud.n_extension) / n
     nwell = bud.max_wells or 2 * nfp * nturn + 4
-    ncrit = bud.max_critical or 4 * nfp * (nturn + bud.n_extension)
+    ncrit = bud.max_critical or max(64, 4 * nfp * (nturn + bud.n_extension))
     th = jnp.arange(bud.n_surface) * 2 * jnp.pi / bud.n_surface
     TH, PH = jnp.meshgrid(th, th / nfp, indexing="ij")
     Bg = _series(amp, xm, xn, TH, PH)[0]
