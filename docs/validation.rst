@@ -287,6 +287,10 @@ Fast-ion proxies
   :math:`\partial_\alpha J`, 1e-3 for :math:`\partial_s J`;
 - a single helical harmonic (omnigenous): :math:`\Gamma_c` = 2.4e-4 and
   :math:`\Gamma_\alpha` = 1.4e-3, against 1e-2 and 0.2 for a rippled field;
+- a well with 15 extrema of :math:`|B|` inside it, one hump 1e-5 below the
+  mirror field, against adaptive scipy quadrature: 1e-6 for the bounce time
+  and both drift integrals, with forward and reverse mode against central
+  differences;
 - :math:`\Gamma_\alpha` never exceeds the trapped fraction;
 - forward mode against central differences for both proxies, and a bound on
   the second differences of :math:`\Gamma_\alpha` along a scan;
@@ -303,16 +307,17 @@ wells that start on a line at one pitch from the concrete field (also from
 the primal values under ``grad`` or ``jvp`` outside ``jit``) and raises an
 unset ``max_wells`` to it; an explicit value below the count raises
 ``ValueError``; under ``jit`` the budget applies as given and a line with more
-wells than slots returns NaN. A field with about four wells per period and
+wells than slots returns NaN. ``max_critical`` works in the same way for the
+extrema of :math:`|B|` on a line, at which every well is cut and between which
+the pitch panels run. A field with about four wells per period and
 nfp = 2 needs 28 slots against the default 20. On the CPU of a 36-core
 workstation the fast-ion kernel takes 6.6 s with 20 slots, 8.0 s with 28 and
 10.7 s with 48 (0.49, 0.65 and 1.00 s on one RTX A4000), and the count itself
 under 0.1 s once compiled. A bound taken from the mode table alone (largest
 :math:`|n - \iota m|` per transit) would give 94 slots for that field, an
 estimated 2.6 times the default time, which is why the slots follow the field instead.
-``max_critical`` is not sized: beyond it the critical values are thinned,
-which moves :math:`\Gamma_c` by 0.75% on that case, and raising it from 56
-to 121 doubles the time.
+These times are from version 1.3.2, which cut a well at its first two extrema
+only.
 
 Through the VMEX equilibrium solve (reverse mode against re-solved central
 differences, four boundary coefficients): :math:`\Gamma_c` within 0.05-0.3% on

@@ -132,6 +132,15 @@ def _stationary(c):
     return jnp.minimum(r1, r2), jnp.maximum(r1, r2)
 
 
+def _extrema(c, ta, tb):
+    """Which of the points (left node, ``ta``, ``tb``) of each cell (N, 4) are extrema of the line, (N, 3).  An extremum
+    within 1e-9 of a node, as on a field symmetric about it, is the node: roundoff puts it in both cells or in none."""
+    eps = 1e-9
+    node = (jnp.abs(c[:, 1]) < 2 * eps * jnp.abs(c[:, 2])) & (jnp.arange(c.shape[0]) > 0)
+    inside = lambda t: (t > eps) & (t < 1 - eps)  # noqa: E731
+    return jnp.stack([node, inside(ta), inside(tb)], -1)
+
+
 def _root(c, b, lo, hi):
     """Root of p(t) - b on the monotone stretch [lo, hi].
 
@@ -276,13 +285,16 @@ def _value(x):
 
 @jax.jit
 def _piece_ends(amp, xm, xn, iota, alpha, phi):
-    """``|B|`` at the ends of the monotone pieces of the kernels' Hermite lines, (row, line, piece + 1)."""
+    """``|B|`` at the ends of the monotone pieces of the kernels' Hermite lines, (row, line, piece + 1), and the
+    number of extrema of each line."""
     h, n = phi[1], phi.shape[0] - 1
 
     def line(a, c, io):
         Bn, Bt, Bp = _series(c, xm, xn, a + io * phi, phi)
         cB = _cubic(Bn, Bp + io * Bt, h)
-        return jnp.append(_peval(cB[:, None], jnp.stack([jnp.zeros(n), *_stationary(cB)], -1)).ravel(), Bn[-1])
+        ta, tb = _stationary(cB)
+        ends = _peval(cB[:, None], jnp.stack([jnp.zeros(n), ta, tb], -1))
+        return jnp.append(ends.ravel(), Bn[-1]), _extrema(cB, ta, tb).sum()
 
     return jax.lax.map(lambda r: jax.vmap(line, (0, None, None))(alpha, *r), (amp, iota))
 
@@ -291,7 +303,8 @@ def size_budget(booz: BoozerData, budget):
     """``budget`` (a :class:`RippleBudget` or :class:`~neo_jax.fastion.FastIonBudget`) with an unset ``max_wells``
     raised, where the concrete field needs it, to the most wells of the Hermite ``|B|`` that start in the window of
     one of its lines at any one pitch, so no pitch overflows (the value is unchanged: empty slots add nothing).  A
-    ``max_wells`` set below that count raises ``ValueError``.  Under ``jax.grad``/``jvp`` outside ``jit`` the count
+    ``max_wells`` set below that count raises ``ValueError``.  ``max_critical`` of a fast-ion budget follows the
+    extrema of ``|B|`` on a line in the same way.  Under ``jax.grad``/``jvp`` outside ``jit`` the count
     uses the primal values; under ``jit`` nothing can be counted and ``budget`` is returned as it is, so call it on
     concrete data before ``jax.jit``."""
     amp, iota = _value(booz.bmnc), _value(booz.iota)
@@ -302,8 +315,8 @@ def size_budget(booz: BoozerData, budget):
     n = nfp * (nturn + budget.n_extension) * nper
     h = 2 * np.pi * (nturn + budget.n_extension) / n
     alpha = (np.arange(budget.n_lines) + 0.5) * 2 * np.pi / budget.n_lines
-    v = _piece_ends(jnp.asarray(amp), np.asarray(booz.ixm, float), np.asarray(booz.ixn, float), jnp.asarray(iota),
-                    alpha, np.arange(n + 1) * h)
+    v, ncrit = _piece_ends(jnp.asarray(amp), np.asarray(booz.ixm, float), np.asarray(booz.ixn, float), jnp.asarray(iota),
+                           alpha, np.arange(n + 1) * h)
     wells = 0
     for p in np.asarray(v).reshape(-1, v.shape[-1])[:, :3 * nfp * nturn * nper + 1]:
         hi, lo = p[:-1], p[1:]          # a well starts at pitch b on a falling piece with lo < b <= hi
@@ -312,6 +325,13 @@ def size_budget(booz: BoozerData, budget):
     if budget.max_wells is not None and budget.max_wells < wells:
         raise ValueError(f"max_wells = {budget.max_wells} is below the {wells} wells that start on a field line "
                          "at one pitch; raise it or leave it unset")
+    if hasattr(budget, "n_level"):      # the fast-ion kernel cuts its wells at every extremum
+        ncrit = int(ncrit.max())
+        if budget.max_critical is not None and budget.max_critical < ncrit:
+            raise ValueError(f"max_critical = {budget.max_critical} is below the {ncrit} extrema of |B| on a field "
+                             "line; raise it or leave it unset")
+        if budget.max_critical is None and ncrit >= 4 * nfp * (nturn + budget.n_extension):
+            budget = replace(budget, max_critical=4 * (ncrit // 4 + 1))
     default = 2 * nfp * nturn + 4
     return budget if budget.max_wells or wells < default else replace(budget, max_wells=4 * (wells // 4 + 1))
 

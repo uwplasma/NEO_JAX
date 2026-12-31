@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 from neo_jax.data_models import BoozerData
-from neo_jax.fastion import FastIonBudget, fast_ion_proxies
-from neo_jax.ripple import size_budget
+from neo_jax.fastion import FastIonBudget, _cuts, _wells, fast_ion_proxies
+from neo_jax.ripple import _cubic, _peval, _pder, _series, _stationary, size_budget
 
 jax.config.update("jax_enable_x64", True)
 
@@ -79,6 +79,18 @@ def test_well_slots_follow_the_field():
     assert np.all(np.isfinite(sized)) and np.isnan(jax.jit(gamma_c, static_argnums=1)(0.12, BUDGET))
 
 
+def test_critical_slots_follow_the_field():
+    """``B = 1 + 0.05 cos(4 nfp phi)`` has an extremum on every second node of a line and none inside a cell: 79 on the
+    5 transits.  Too few slots for them are refused on concrete data and give NaN under ``jit``."""
+    field = _data([0.05], [0], [4 * NFP])
+    assert size_budget(field, BUDGET).max_critical == 80
+    short = dataclasses.replace(BUDGET, max_critical=78)
+    with pytest.raises(ValueError, match="below the 79 extrema"):
+        size_budget(field, short)
+    out = jax.jit(lambda b: fast_ion_proxies(dataclasses.replace(field, bmnc=b), dataclasses.replace(short, max_wells=20)))(field.bmnc)
+    assert np.all(np.isnan(out))
+
+
 def test_pitch_batches_reproduce_a_single_batch():
     """Values and reverse-mode derivatives do not depend on how the pitch values are batched."""
     def total(e, batch):
@@ -100,6 +112,68 @@ def test_gamma_alpha_is_smooth_in_the_field():
     assert np.abs(v[2:] - 2 * v[1:-1] + v[:-2]).max() < 0.05 * abs(v[-1] - v[0])
 
 
+def _line(amp, damp, xm, xn, alpha, iota, n, turns):
+    """Arguments ``(cs, pcs, edges)`` of ``_wells`` for one field line of ``n`` Hermite cells, and the cell length."""
+    h = 2 * np.pi * turns / n
+    phi = jnp.arange(n + 1) * h
+    Bn, Bt, Bp, Btt, Btp, _ = _series(amp, xm, xn, alpha + iota * phi, phi, order=2)
+    Sn, St, Sp = _series(damp, xm, xn, alpha + iota * phi, phi)
+    cB, cT, cS = _cubic(Bn, Bp + iota * Bt, h), _cubic(Bt, Btp + iota * Btt, h), _cubic(Sn, Sp + iota * St, h)
+    ta, tb = _stationary(cB)
+    brk = jnp.stack([jnp.zeros(n), ta, tb, jnp.ones(n)], -1)
+    iv = jnp.repeat(jnp.arange(n), 3)
+    t0 = brk[:, :3].ravel()
+    return ((cB, cT, cS), (iv, t0, brk[:, 1:].ravel(), _peval(cB[iv], t0)), _cuts(cB, ta, tb, h, 2 * n)[0]), h
+
+
+def test_long_well_with_many_humps_matches_adaptive_quadrature():
+    """One well with 15 interior extrema, at a pitch 1e-5 above its highest hump, against scipy ``quad`` between the
+    extrema.  Then both derivatives in the height of the humps, which move the bounce points, the cuts and the peaks."""
+    from scipy.integrate import quad
+    from scipy.interpolate import CubicHermiteSpline
+    from scipy.optimize import brentq
+
+    iota, alpha, n, dG, shear = 0.4, 0.7, 192, 0.1, 0.1
+    xm, xn = np.array([0.0, 0.0, 1.0, 0.0]), np.array([0.0, 1.0, 0.0, 8.0])
+    amp = lambda e: jnp.array([1.0, 0.15, 0.02, 0.04 + e], dtype=complex)
+    damp = jnp.array([0.0, 0.05, 0.1, 0.02], dtype=complex)
+
+    def line(e):
+        return _line(amp(e), damp, xm, xn, alpha, iota, n, 3)
+
+    ((cB, cT, cS), *_), h = line(0.0)
+    phi = np.arange(n + 1) * h
+    spline = lambda c: CubicHermiteSpline(phi, np.append(c[:, 0], _peval(c[-1], 1.0)), np.append(c[:, 1], _pder(c[-1], 1.0)) / h)
+    B, T, S = map(spline, (cB, cT, cS))
+    ext = B.derivative().roots(extrapolate=False)
+    i, j = (int(np.argmax(np.where((ext > lo) & (ext < lo + 3), B(ext), 0.0))) for lo in (5.0, 11.0))      # the barriers
+    b = B(ext[i + 1:j]).max() + 1e-5
+    p1, p2 = brentq(lambda p: B(p) - b, ext[i], ext[i + 1], xtol=1e-14), brentq(lambda p: B(p) - b, ext[j - 1], ext[j], xtol=1e-14)
+    ends = np.array([p1, *ext[i + 1:j], p2])
+    assert len(ends) == 17
+
+    def integral(f):
+        def piece(lo, hi):
+            c, d = 0.5 * (lo + hi), 0.5 * (hi - lo)
+            return quad(lambda u: f(c + d * np.sin(u)) * d * np.cos(u), -np.pi / 2, np.pi / 2, epsabs=1e-12, epsrel=1e-11, limit=200)[0]
+        return sum(map(piece, ends[:-1], ends[1:]))
+
+    root = lambda p: np.sqrt(np.maximum(1 - B(p) / b, 1e-300))
+    drift = lambda p: (1 - 0.5 * B(p) / b) / root(p) / B(p) ** 2
+    exact = [integral(lambda p: 2 / root(p) / B(p)), -integral(lambda p: drift(p) * T(p)),
+             integral(lambda p: dG * root(p) / B(p) - drift(p) * (S(p) + shear * (p - 0.5 * (p1 + p2)) * T(p)))]
+
+    @jax.jit
+    def kernel(e):
+        out, _ = _wells(*line(e)[0], h, b, iota, dG, shear, n, 1.0, 8, 64, 1.0, 1.0)
+        return jnp.stack(out[1:4])[:, jnp.argmin(jnp.abs(out[4] - 0.5 * (p1 + p2)))]
+
+    np.testing.assert_allclose(kernel(0.0), exact, rtol=1e-6)
+    fd = (kernel(1e-8) - kernel(-1e-8)) / 2e-8
+    np.testing.assert_allclose(jax.jacfwd(kernel)(0.0), fd, rtol=1e-4)
+    np.testing.assert_allclose(jax.jacrev(kernel)(0.0), jax.jacfwd(kernel)(0.0), rtol=1e-9)
+
+
 def test_drift_integrals_are_the_derivatives_of_the_action():
     """``N = dJ/dalpha / G^`` and ``D = dJ/ds / G^`` of one well against finite differences of
     ``J = G^ int sqrt(1 - B/b) dphi / B`` (scipy bounce points and quadrature, independent of the kernel).
@@ -110,12 +184,8 @@ def test_drift_integrals_are_the_derivatives_of_the_action():
     from scipy.integrate import quad
     from scipy.optimize import brentq
 
-    from neo_jax.fastion import _wells
-    from neo_jax.ripple import _cubic, _peval, _series, _stationary
-
     nfp, nturn, text, nper, s0 = 2, 2, 1, 24, 0.5
-    n, nstart = nfp * (nturn + text) * nper, nfp * nturn * nper
-    L, h = 2 * np.pi * nturn, 2 * np.pi * (nturn + text) / n
+    n, nstart, L = nfp * (nturn + text) * nper, nfp * nturn * nper, 2 * np.pi * nturn
     xm, xn = np.array([0.0, 1.0, 1.0]), np.array([0.0, 2.0, 0.0])
     e1 = lambda s: 0.10 + 0.2 * (s - 0.5)
     e2 = 0.04
@@ -125,18 +195,8 @@ def test_drift_integrals_are_the_derivatives_of_the_action():
     amp = jnp.asarray([1.0, e1(s0), e2], dtype=complex)
     damp = jnp.asarray([0.0, 0.2, 0.0], dtype=complex)
     alpha, b = 0.7, 1.05
-    phi = jnp.arange(n + 1) * h
-    th = alpha + iota(s0) * phi
-    Bn, Bt, Bp, Btt, Btp, _ = _series(amp, xm, xn, th, phi, order=2)
-    Sn, St, Sp = _series(damp, xm, xn, th, phi)
-    cB, cT, cS = (_cubic(Bn, Bp + iota(s0) * Bt, h), _cubic(Bt, Btp + iota(s0) * Btt, h),
-                  _cubic(Sn, Sp + iota(s0) * St, h))
-    ta, tb = _stationary(cB)
-    brk = jnp.stack([jnp.zeros(n), ta, tb, jnp.ones(n)], -1)
-    iv = jnp.repeat(jnp.arange(n), 3)
-    t0, t1 = brk[:, :3].ravel(), brk[:, 1:].ravel()
-    (win, vt, Nn, Dn, mid), _ = _wells((cB, cT, cS), (iv, t0, t1, _peval(cB[iv], t0)), h, b, iota(s0), 0.3 / Gh(s0),
-                                       0.1, nstart, 0.25 * L, 8, 64, 1.0, 1.0)
+    line, h = _line(amp, damp, xm, xn, alpha, iota(s0), n, nturn + text)
+    (win, vt, Nn, Dn, mid), _ = _wells(*line, h, b, iota(s0), 0.3 / Gh(s0), 0.1, nstart, 0.25 * L, 8, 64, 1.0, 1.0)
     k = int(np.argmax(np.asarray(win) * (np.asarray(vt) > 0)))
     assert float(win[k]) > 0.9
     centre = float(mid[k])
