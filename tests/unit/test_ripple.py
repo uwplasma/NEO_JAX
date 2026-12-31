@@ -5,7 +5,7 @@ from pathlib import Path
 import jax
 import numpy as np
 
-from neo_jax import BoozerData, RippleBudget, booz_xform_to_boozerdata_jax, effective_ripple_3_2
+from neo_jax import BoozerData, RippleBudget, booz_xform_to_boozerdata_jax, effective_ripple_3_2, ripple_convergence
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "ripple"
 NFP = 2
@@ -119,6 +119,20 @@ def test_matches_fortran_xneo_neo_jax_and_desc_and_converges_in_the_budget():
     np.testing.assert_allclose(ellipse, [1.2128e-2, 1.6863e-2, 2.1762e-2], rtol=0.03)
 
 
+def test_one_period_fields_with_short_toroidal_structure_are_resolved_by_default():
+    """A mirror field of one period whose small ripple comes from harmonics n = 6 to 9.  The default is within 1 % of a
+    budget with 3 times the nodes, 5 times the pitch levels and twice the well nodes.  The default of version 1.3.2 (16
+    nodes per period, no equispaced levels) was off by 15 to 70 %, and ``ripple_convergence`` shows that."""
+    fine = RippleBudget(nodes_per_period=288, n_pitch=12, n_well=128, n_panel=32)
+    old = RippleBudget(nodes_per_period=16, n_pitch=4, n_well=32, n_panel=0, max_critical=24)
+    for modes in ([(0, 1, 0.15), (1, 6, 0.01), (2, 9, 0.006)], [(0, 1, 0.15), (1, 0, -0.002), (1, 8, 0.01)]):
+        booz = _torus(modes, iota=0.41, nfp=1)
+        want = _eps(booz, fine) ** (2 / 3)
+        np.testing.assert_allclose(_eps(booz) ** (2 / 3), want, rtol=0.01)
+        assert abs(_eps(booz, old) ** (2 / 3) / want - 1) > 0.1
+        assert ripple_convergence(booz)[1][0] < 0.1 < ripple_convergence(booz, old)[1][0]
+
+
 def test_gradient_forward_reverse_and_finite_difference_agree():
     """For either direction of B: the derivative along a direction mirrored with the field is the same."""
     modes = [(1, 0, -0.1), (1, NFP, -0.03), (2, NFP, 0.01)]
@@ -136,7 +150,7 @@ def test_gradient_forward_reverse_and_finite_difference_agree():
         forward = jax.jvp(f, x0, direction)[1]
         reverse = sum(float(np.vdot(g, t)) for g, t in zip(grads, direction))
         np.testing.assert_allclose(forward, reverse, rtol=1e-9)
-        h = 1e-5
+        h = 1e-6          # the quadrature has weak kinks where two pitch levels cross
         central = (f(*[x + h * t for x, t in zip(x0, direction)]) - f(*[x - h * t for x, t in zip(x0, direction)])) / (2 * h)
         np.testing.assert_allclose(central, reverse, rtol=1e-4)
         seen.append(reverse)

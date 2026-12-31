@@ -359,6 +359,56 @@ Bounce-integral effective ripple
   default-resolution field-line integrator returns spline noise; the bounce code, a fine ``xneo`` run and the
   budget-converged value agree within 5%.
 
+Default resolution
+~~~~~~~~~~~~~~~~~~
+
+The default :class:`~neo_jax.RippleBudget` is chosen so that
+:math:`\epsilon_{\mathrm{eff}}` is within 5% of a converged budget at s = 0.25, 0.5 and 0.9 of fields with 1 to 5
+periods (5e-5 % in absolute terms where it is below 1e-3 %). The table gives :math:`\epsilon_{\mathrm{eff}}` in percent.
+The reference has 384 nodes per toroidal turn, 16 pitch nodes, 128 well nodes, 12 transits and 32 lines (192 nodes, 6
+transits and 16 lines for the one-period field).
+
+.. list-table::
+   :header-rows: 1
+
+   * - Field
+     - Default of 1.3.2
+     - Default
+     - Reference
+   * - nfp 1 QI
+     - 0.988, 2.041, 5.710
+     - 1.028, 2.017, 5.747
+     - 1.029, 1.994, 5.727
+   * - nfp 2 QA, 2.5% beta
+     - 0.00424, 0.00749, 0.0526
+     - 0.00410, 0.00604, 0.0453
+     - 0.00409, 0.00608, 0.0453
+   * - nfp 2 QI
+     - 0.539, 0.558, 0.930
+     - 0.534, 0.539, 0.897
+     - 0.534, 0.537, 0.895
+   * - nfp 3 li383
+     - 0.193, 1.039, 2.037
+     - 0.188, 0.972, 1.980
+     - 0.188, 0.974, 1.981
+   * - nfp 3 QI
+     - 0.301, 0.422, 0.788
+     - 0.251, 0.366, 0.748
+     - 0.251, 0.366, 0.747
+   * - nfp 4 QH
+     - 2.405, 7.077, 19.62
+     - 2.405, 7.074, 19.59
+     - 2.405, 7.073, 19.59
+   * - nfp 4 QI
+     - 0.648, 0.610, 0.587
+     - 0.648, 0.613, 0.587
+     - 0.648, 0.613, 0.587
+
+The nodes along the line follow the toroidal turn, because a field with one or two periods has as much toroidal
+structure per turn as one with four. The equispaced pitch levels resolve the pitch range between distant critical
+values of ``|B|``. :func:`neo_jax.ripple_convergence` doubles the budget and returns the relative change, at most
+1.3% on the fields of the table.
+
 DESC returns 3.0 to 3.1e-4 (against 4.7 to 4.8e-4) on the QI spectrum at every resolution and at zero, half and
 full pressure. DESC takes the geodesic curvature from the geometry of the equilibrium it fits to the wout, which has
 a scaled force residual of 0.013 there; the grad-B form on the same DESC data gives 4.6e-4. The two differ by 8% rms

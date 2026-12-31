@@ -61,7 +61,7 @@ of an objective; keep :func:`neo_jax.run_neo` when parity with Fortran
    from neo_jax import RippleBudget, effective_ripple_3_2
 
    values = effective_ripple_3_2(booz)                 # one value per surface
-   cost = lambda b: effective_ripple_3_2(b, RippleBudget(n_lines=16)).sum()
+   cost = lambda b: effective_ripple_3_2(b, RippleBudget(n_lines=32)).sum()
    gradient = jax.grad(cost)(booz)                     # BoozerData of derivatives
 
 .. figure:: assets/effective_ripple_gradient.png
@@ -79,13 +79,14 @@ What it is for:
   the boundary follows by the chain rule through the equilibrium and the
   Boozer transform (``vmex.core.neoclassical`` does this for VMEX states);
 - sensitivities of the ripple to individual Boozer harmonics, as in panel (c);
-- surveys of many equilibria: one surface takes about a second on a CPU at
-  the default :class:`~neo_jax.RippleBudget`, and one reverse pass about three
-  times that.
+- surveys of many equilibria: one surface takes 1 to 1.6 CPU seconds at
+  the default :class:`~neo_jax.RippleBudget` after compilation, and one
+  gradient two to three times that.
 
-Two cautions. The value is the caller's to converge: the default budget holds
-1% against a three times larger one on the validation set, and
-``RippleBudget`` sets the cost. Near-omnigenous fields need the equilibrium
+Two cautions. The value is the caller's to converge: the default budget is
+within 5% in :math:`\epsilon_{\mathrm{eff}}` on the validation set (:doc:`validation`),
+``RippleBudget`` sets the cost, and
+:func:`neo_jax.ripple_convergence` gives the change under a doubled budget. Near-omnigenous fields need the equilibrium
 itself solved tightly (force tolerance 1e-12), because the geodesic integral
 cancels inside each well (:doc:`validation`).
 
