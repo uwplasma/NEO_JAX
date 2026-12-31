@@ -51,6 +51,10 @@ before taking an optimization step. A batch-dependent guard rejects outer
 ``vmap`` execution because batching a conditional can execute both branches;
 use ``jax.lax.map`` for serial guarded solves.
 
+For the same reason use ``jax.lax.map`` to evaluate :func:`neo_jax.fast_ion_proxies`
+on several fields. The kernel skips empty batches of pitch values and picks the
+number of slots per batch. Under ``vmap`` every size runs for every batch.
+
 Mode filtering requires static mode metadata or explicit ``mode_indices`` when
 using the low-level converter. Float surface selection requires static flux
 metadata; preselect surfaces before JIT or use integer surface indices.

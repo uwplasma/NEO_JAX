@@ -418,6 +418,7 @@ def fast_ion_proxies(booz: BoozerData, budget: FastIonBudget | None = None):
     for the radial derivatives.  ``ixm`` and ``ixn`` must be concrete.  On concrete data an unset ``max_wells``
     or ``max_critical`` is raised to the field (:func:`~neo_jax.ripple.size_budget`); under a trace a row with more
     wells than its slots returns NaN and one with more extrema warns.  See the module docstring for the definitions.
+    For several fields use ``jax.lax.map``: under ``jax.vmap`` the kernel cannot skip empty pitch batches or unused slots.
     """
     bud = size_budget(booz, budget or FastIonBudget())
     bmnc = jnp.asarray(booz.bmnc)
