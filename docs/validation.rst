@@ -330,16 +330,15 @@ kernel derivative at fixed Boozer spectrum agrees to 1e-3; the cause is
 upstream of this module and is open.
 
 On the analytic scan of ``examples/fast_ion_proxies.py`` the forward-mode
-derivative of :math:`\Gamma_\alpha` agrees with central differences to 0.4% of
-its largest value. That of :math:`\Gamma_c` agrees to 3-25% depending on the
-point and the step, and the slope at single points changes by up to a factor 2
+derivative of :math:`\Gamma_\alpha` agrees with central differences to 0.3% of
+its largest value. That of :math:`\Gamma_c` agrees to 17%, and the slope at single points changes by up to a factor 2
 between 16 and 64 lines while the value changes by 1%: the integrand has a cusp
 where the poloidal drift vanishes, which equispaced field lines resolve slowly
 in the derivative.
 
-Convergence with field lines (16, 32, 64) at s = 0.5: :math:`\Gamma_c` within
-1% on QA, QH and QI and 5% on an nfp = 4 ellipse with iota near a low-order
-rational; :math:`\Gamma_\alpha` within 0.2% on QA and 1.6% per doubling on QI.
+Convergence with field lines (16, 32, 64) at s = 0.5, largest change per
+doubling: :math:`\Gamma_c` 1.2% on QA, 0.1% on QH, 1.2% on an nfp = 2 QI and 6%
+on an nfp = 3 QI field. :math:`\Gamma_\alpha` 0.04%, 0.2%, 0.1% and 0.8%.
 
 Smoothed against sharp :math:`\Gamma_\alpha` (threshold half-width 0.2
 against a Heaviside): -0.4% on QA, -9% on the nfp = 4 ellipse, +29% on QH and
