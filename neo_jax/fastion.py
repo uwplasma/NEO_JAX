@@ -39,6 +39,7 @@ and the value jumped by 5-10 % between field steps of 1e-4.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import jax
@@ -61,7 +62,8 @@ class FastIonBudget:
     ``n_level`` shared pitch levels and ``threshold_width`` for ``Gamma_alpha``; ``pitch_batch`` pitch values
     of a line are evaluated together (bounds the memory of the well arrays); ``max_wells`` as in
     :class:`~neo_jax.ripple.RippleBudget`; ``max_critical`` (default ``4 nfp (n_transits + n_extension)``) caps the
-    extrema of ``|B|`` on a line, at which every well is cut (more returns NaN)."""
+    extrema of ``|B|`` on a line at which the wells are cut and which bound the pitch panels (of more, the minima are not
+    cut and the panels leave out levels that nearly coincide, with a warning)."""
 
     n_lines: int = 16
     n_transits: int = 4
@@ -85,18 +87,28 @@ class FastIonBudget:
     pitch_batch: int = 256
 
 
+def _warn_thinned(thinned, ncrit):
+    if thinned:
+        warnings.warn(f"fast_ion_proxies: |B| has more than max_critical = {ncrit} extrema on a field line, so some pitch "
+                      "levels between them are left out. Size the budget with neo_jax.size_budget before jax.jit, or raise "
+                      "max_critical.", RuntimeWarning, stacklevel=2)
+
+
 def _cuts(cB, ta, tb, h, size):
-    """The extrema of one line in order: the edges of the pieces between them (``size + 2``, with both ends of the line
-    and padded at the far one), ``|B|`` there (``size``), which slots are used and whether ``size`` is too small."""
-    live = _extrema(cB, ta, tb).ravel()
-    k = jnp.nonzero(live, size=size, fill_value=0)[0]
-    used = jnp.arange(size) < live.sum()
-    c, t = cB[k // 3], jax.lax.stop_gradient(jnp.stack([jnp.zeros_like(ta), ta, tb], -1).ravel()[k])
+    """The edges of the pieces of one line between its extrema of ``|B|`` (``size + 2`` edges with both ends of the line,
+    padded at the far one).  Of more than ``size`` extrema the maxima are kept, the highest first: a cut at a minimum only
+    adds nodes."""
+    n = cB.shape[0]
+    t = jnp.stack([jnp.zeros_like(ta), ta, tb], -1)
+    peak = cB[:, None, 2] + 3 * cB[:, None, 3] * t < 0
+    B = _peval(cB[:, None], t)
+    rank, k = jax.lax.top_k(jnp.where(_extrema(cB, ta, tb), jnp.where(peak, B, -B), -jnp.inf).ravel(), size)
+    k = jnp.sort(jnp.where(rank > -jnp.inf, k, 3 * n))
+    used, k = k < 3 * n, jnp.minimum(k, 3 * n - 1)
+    c, t = cB[k // 3], jax.lax.stop_gradient(t.ravel()[k])
     slope, curv = _pder(c, t), 2 * c[:, 2] + 6 * c[:, 3] * t
-    t = t - (slope - jax.lax.stop_gradient(slope)) / jnp.where(used & (curv != 0), curv, jnp.inf)   # implicit derivative of the root
-    end = cB.shape[0] * h
-    edges = jnp.concatenate([jnp.zeros(1), jnp.where(used, (k // 3 + t) * h, end), jnp.full(1, end)])
-    return edges, _peval(c, t), used, live.sum() > size
+    t = t - (slope - jax.lax.stop_gradient(slope)) / jnp.where(used & (curv != 0), curv, jnp.inf)      # implicit derivative of the root
+    return jnp.concatenate([jnp.zeros(1), jnp.where(used, (k // 3 + t) * h, n * h), jnp.full(1, n * h)])
 
 
 def _wells(cs, pcs, edges, h, b, iota, dG, ip, nstart, ramp, nwell, nquad, sign, scale):
@@ -118,9 +130,9 @@ def _wells(cs, pcs, edges, h, b, iota, dG, ip, nstart, ramp, nwell, nquad, sign,
     r2 = (iv[u] + _root_v(cB[iv[u]], b, t0[u], t1[u])) * h
     x, w = _gl(nquad, -1.0, 1.0)
     ang = 0.5 * jnp.pi * x
-    # |B| is monotone between two extrema of the line, so each of these pieces lies in at most one well.  The sine-mapped
-    # Gauss rule on every piece resolves the square root at a bounce point and the narrow peak of 1/sqrt(1 - B/b) at a
-    # hump of |B| just below the level.
+    # |B| has no maximum inside a piece, so each piece lies in at most one well.  The sine-mapped Gauss rule on every
+    # piece resolves the square root at a bounce point and the narrow peak of 1/sqrt(1 - B/b) at a hump of |B| just
+    # below the level.
     mid = jnp.where(valid, 0.5 * (r1 + r2), 0.0)
     start = jnp.where(valid, r1, n * h)
     k = jnp.maximum(jnp.searchsorted(start, edges[1:]) - 1, 0)            # the last well that starts before the piece ends
@@ -215,17 +227,20 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
         brk = jnp.stack([jnp.zeros(n), ta, tb, jnp.ones(n)], -1)
         iv = jnp.repeat(jnp.arange(n), 3)
         t0, t1 = brk[:, :3].ravel(), brk[:, 1:].ravel()
-        return (cB, cT, cS), (iv, t0, t1, _peval(cB[iv], t0)), Bn, _cuts(cB, ta, tb, h, ncrit)
+        return (cB, cT, cS), (iv, t0, t1, _peval(cB[iv], t0)), Bn, ta, tb, _cuts(cB, ta, tb, h, ncrit)
 
-    def levels(Bn, cuts, uniform=True):
-        _, cs, used, _ = cuts
-        top = jnp.maximum(Bn.max(), jnp.where(used, cs, -jnp.inf).max())      # a maximum between nodes can exceed Bn.max()
-        cs = jnp.where(used, cs, top)
-        low = jnp.minimum(Bn.min(), cs.min())
-        crit = jnp.concatenate([cs, Bn[:1], Bn[-1:], top[None]]
+    def levels(cB, Bn, ta, tb, uniform=True):
+        t = jax.lax.stop_gradient(jnp.stack([jnp.zeros(n), ta, tb], -1))
+        cand = jnp.where(_extrema(cB, ta, tb), _peval(cB[:, None], t), jnp.nan).ravel()
+        ncand, top = (~jnp.isnan(cand)).sum(), jnp.fmax(Bn.max(), jnp.nanmax(cand))      # a maximum between nodes can exceed Bn.max()
+        cs = jnp.sort(jnp.where(jnp.isnan(cand), top, cand))
+        gap = jnp.diff(cs, prepend=-jnp.inf)                    # of more than ncrit levels those closest to the one below go
+        pick = jnp.sort(jax.lax.top_k(jax.lax.stop_gradient(gap), ncrit)[1])
+        low = jnp.minimum(Bn.min(), cs[0])
+        crit = jnp.concatenate([cs[pick], Bn[:1], Bn[-1:], top[None]]
                                + ([low + (top - low) * unif] if uniform else []))
         crit = jnp.sort(crit)
-        return crit, crit[1:] - crit[:-1] > 1e-9 * (top - low)
+        return crit, crit[1:] - crit[:-1] > 1e-9 * (top - low), ncand > ncrit
 
     # Lagrange map from the panel nodes to a dense Gauss rule: the well integrals are evaluated on the
     # panel nodes, and gamma_c^2 = (2/pi atan(N/|D|))^2, which has narrow resonances where the poloidal
@@ -246,11 +261,11 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
                                                            nquad, sign, scale)), b, batch_size=bud.pitch_batch)
 
     def gamma_c_line(alpha):
-        cs, pcs, Bn, cuts = line_data(alpha)
-        edges, live = levels(Bn, cuts)
+        cs, pcs, Bn, ta, tb, cuts = line_data(alpha)
+        edges, live, thinned = levels(cs[0], Bn, ta, tb)
         lo, hi = edges[:-1], edges[1:]
         bq = jnp.where(live[:, None], lo[:, None] + (hi - lo)[:, None] * sg, jax.lax.stop_gradient(0.5 * (edges[0] + edges[-1])))
-        (win, vt, Nn, Dn, _), over = wells(cs, pcs, cuts[0], bq.ravel())
+        (win, vt, Nn, Dn, _), over = wells(cs, pcs, cuts, bq.ravel())
         npanel = lo.shape[0]
         sh = lambda a: a.reshape(npanel, bud.n_pitch, nwell)
         okp = jnp.all(sh(vt) > 0, axis=1)                          # well present at every node of the panel
@@ -259,10 +274,11 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
         gam = (2 / jnp.pi) * jnp.arctan2(jnp.where(okp[:, None, :], Nd, 1.0), jnp.where(okp[:, None, :], jnp.abs(Dd), 1.0))
         bd = lo[:, None] + (hi - lo)[:, None] * sd                   # (panel, dense)
         wpd = jnp.where(live, hi - lo, 0.0)[:, None] * dsd * wd / bd**2
-        return jnp.sum(wpd * (wv * gam**2).sum(-1)), over.any() | cuts[3]
+        return jnp.sum(wpd * (wv * gam**2).sum(-1)), over.any(), thinned
 
     alpha = (jnp.arange(bud.n_lines) + 0.5) * 2 * jnp.pi / bud.n_lines
-    S, over_c = jax.lax.map(gamma_c_line, alpha)
+    S, over_c, thinned = jax.lax.map(gamma_c_line, alpha)
+    jax.debug.callback(_warn_thinned, thinned.any(), ncrit)
     gamma_c = jnp.pi / (8 * jnp.sqrt(2.0)) * S.mean() / norm
 
     # Gamma_alpha: the panels are bounded by the critical levels of every line (so the well topology of all
@@ -271,8 +287,8 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
     td_a, wd_a = _gl(bud.n_dense_alpha)
     sd_a, dsd_a = td_a * td_a * (3 - 2 * td_a), 6 * td_a * (1 - td_a)
     def line_levels(a):
-        _, _, Bn, cuts = line_data(a)
-        return levels(Bn, cuts, False)[0]
+        cs, _, Bn, ta, tb, _ = line_data(a)
+        return levels(cs[0], Bn, ta, tb, False)[0]
 
     crit = jax.lax.map(line_levels, alpha)
     bmin, bmax = Bg.min(), Bg.max()
@@ -295,12 +311,12 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
 
     def alpha_line(a):
         # wells at the panel nodes, then the dense pitch rule: gamma_c* has narrow resonances where D = 0
-        cs, pcs, _, cuts = line_data(a)
-        (win, vt, Nn, Dn, mid), over = wells(cs, pcs, cuts[0], bl)
+        cs, pcs, *_, cuts = line_data(a)
+        (win, vt, Nn, Dn, mid), over = wells(cs, pcs, cuts, bl)
         sh = lambda x: x.reshape(npan, nA, nwell)
         okp = jnp.all(sh(vt) > 0, axis=1)
         dn = lambda x: (jnp.einsum("mq,pqw->pmw", PA, sh(x)) * okp[:, None, :]).reshape(nlev, nwell)
-        return dn(win * vt), dn(Nn), dn(Dn), a + iota * dn(mid), over.any() | cuts[3], dn(win)
+        return dn(win * vt), dn(Nn), dn(Dn), a + iota * dn(mid), over.any(), dn(win)
 
     wv, Nn, Dn, lab, over_a, wn = jax.lax.map(alpha_line, alpha)      # (line, level, well)
     lv = jnp.broadcast_to(jnp.arange(nlev)[:, None], wv.shape[1:])
@@ -349,7 +365,7 @@ def fast_ion_proxies(booz: BoozerData, budget: FastIonBudget | None = None):
     ``booz`` holds consecutive surfaces; each target row uses itself and its two neighbours on each side
     for the radial derivatives.  ``ixm`` and ``ixn`` must be concrete.  On concrete data an unset ``max_wells``
     or ``max_critical`` is raised to the field (:func:`~neo_jax.ripple.size_budget`); under a trace a row with more
-    wells or extrema than its slots returns NaN.  See the module docstring for the definitions.
+    wells than its slots returns NaN and one with more extrema warns.  See the module docstring for the definitions.
     """
     bud = size_budget(booz, budget or FastIonBudget())
     bmnc = jnp.asarray(booz.bmnc)

@@ -307,9 +307,10 @@ wells that start on a line at one pitch from the concrete field (also from
 the primal values under ``grad`` or ``jvp`` outside ``jit``) and raises an
 unset ``max_wells`` to it; an explicit value below the count raises
 ``ValueError``; under ``jit`` the budget applies as given and a line with more
-wells than slots returns NaN. ``max_critical`` works in the same way for the
-extrema of :math:`|B|` on a line, at which every well is cut and between which
-the pitch panels run. A field with about four wells per period and
+wells than slots returns NaN. The extrema of :math:`|B|` on a line bound the
+pitch panels. An unset ``max_critical`` is raised to their number in the same
+way. Under ``jit``, of more extrema than ``max_critical`` those that nearly
+coincide in :math:`|B|` are left out and the call warns. A field with about four wells per period and
 nfp = 2 needs 28 slots against the default 20. On the CPU of a 36-core
 workstation the fast-ion kernel takes 6.6 s with 20 slots, 8.0 s with 28 and
 10.7 s with 48 (0.49, 0.65 and 1.00 s on one RTX A4000), and the count itself
