@@ -46,6 +46,7 @@ and against ``xneo`` and DESC (``docs/validation.rst``).
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -64,7 +65,8 @@ class RippleBudget:
     5 periods of ``docs/validation.rst``; :func:`ripple_convergence` checks another field.
 
     ``n_lines`` field lines start the wells over ``n_transits`` toroidal transits of the
-    window and are extended by ``n_extension`` transits that close them;
+    window and are extended by ``n_extension`` transits that close them.  More lines, not longer ones, converge the
+    derivative with respect to iota, and longer ones hold longer wells and need more ``n_well``;
     ``nodes_per_period`` Hermite nodes per field period (default 32, or more to give 96 per toroidal turn: a field with
     one or two periods has as much toroidal structure per turn as one with four); ``n_pitch`` Gauss nodes per
     interval between critical values of ``|B|`` and ``n_panel`` equispaced levels; ``n_well`` Gauss nodes per well;
@@ -77,11 +79,11 @@ class RippleBudget:
     For several fields use ``jax.lax.map``: ``jax.vmap`` also evaluates the empty pitch intervals.
     """
 
-    n_lines: int = 24
+    n_lines: int = 48
     n_transits: int = 3
     n_extension: int = 3
     nodes_per_period: int | None = None
-    n_pitch: int = 3
+    n_pitch: int = 2
     n_well: int = 64
     n_surface: int = 64
     max_wells: int | None = None
@@ -215,12 +217,14 @@ def _wells(cB, cQ, pcs, h, b, GI, nstart, ramp, nwell, nquad):
     return jnp.where(ok, win * I1**2 / jnp.where(ok, I2, 1.0), 0.0).sum(), down.sum() > nwell
 
 
-def _surface(amp, xm, xn, iota, cur, G, nfp, bud, ramp=0.25):
+def _surface(amp, xm, xn, iota, cur, G, nfp, bud):
     """``epsilon_eff^(3/2)`` of one Boozer surface; NaN if more wells start than fit in one pitch node."""
     nturn, nper, nquad, nsurf = bud.n_transits, _nodes(nfp, bud), bud.n_well, bud.n_surface
     n = nfp * (nturn + bud.n_extension) * nper
     nstart = nfp * nturn * nper
     L, h = 2 * jnp.pi * nturn, 2 * jnp.pi * (nturn + bud.n_extension) / n
+    # a ramp of whole periods, at least a quarter of the window: the weights of the copies of a well then sum to a constant
+    ramp = -(-nfp * nturn // 4) / (nfp * nturn)
     nwell = bud.max_wells or 2 * nfp * nturn + 4
     ncrit = bud.max_critical or max(64, 7 * nfp * (nturn + bud.n_extension))
     GI = jnp.abs(G + iota * cur)                    # its sign flips with B -> -B or phi -> -phi
@@ -353,12 +357,21 @@ def effective_ripple_3_2(booz: BoozerData, budget: RippleBudget | None = None):
     return jax.lax.map(lambda a: _surface(a[3], xm, xn, a[0], a[1], a[2], int(booz.nfp), bud), rows)
 
 
-def ripple_convergence(booz: BoozerData, budget: RippleBudget | None = None):
-    """``(epsilon_eff, change)`` on every surface: the effective ripple of ``budget`` and its relative change when lines,
-    nodes, pitch levels, well nodes and transits are all doubled (4 to 8 times the time of one evaluation, compilation
-    included).  Concrete data only."""
+def ripple_convergence(booz: BoozerData, budget: RippleBudget | None = None, rtol: float = 0.05):
+    """``(epsilon_eff, change)`` on every surface: the effective ripple of ``budget`` and its change when lines, nodes, pitch
+    levels, well nodes and transits are all doubled.  The change is relative, and below ``epsilon_eff = 1e-5`` it is
+    relative to 1e-5.  A ``RuntimeWarning`` names the surfaces where it exceeds ``rtol`` or a value is not finite.
+
+    Use it once for a new kind of field, on concrete data and not inside an optimization: it takes the time of about
+    10 evaluations, and compiles both budgets."""
     bud = budget or RippleBudget()
-    fine = replace(bud, n_lines=2 * bud.n_lines, nodes_per_period=2 * _nodes(int(booz.nfp), bud), n_pitch=2 * bud.n_pitch, n_well=2 * bud.n_well,
-                   n_transits=2 * bud.n_transits, max_wells=None, max_critical=None)
+    fine = replace(bud, n_lines=2 * bud.n_lines, nodes_per_period=2 * _nodes(int(booz.nfp), bud), n_pitch=2 * bud.n_pitch,
+                   n_well=2 * bud.n_well, n_transits=2 * bud.n_transits, max_wells=None, max_critical=None)
     eps, ref = (np.asarray(effective_ripple_3_2(booz, b)) ** (2 / 3) for b in (bud, fine))
-    return eps, np.abs(eps / ref - 1)
+    change = np.abs(eps - ref) / np.maximum(ref, 1e-5)
+    bad = np.flatnonzero(~(change <= rtol))
+    if bad.size:
+        warnings.warn(f"the effective ripple is not converged on rows {bad.tolist()}: it changes by up to "
+                      f"{100 * np.max(change[bad]):.2g} % under a doubled budget (limit {100 * rtol:g} %). Raise RippleBudget",
+                      RuntimeWarning, stacklevel=2)
+    return eps, change

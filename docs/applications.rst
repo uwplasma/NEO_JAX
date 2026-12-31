@@ -61,7 +61,7 @@ of an objective; keep :func:`neo_jax.run_neo` when parity with Fortran
    from neo_jax import RippleBudget, effective_ripple_3_2
 
    values = effective_ripple_3_2(booz)                 # one value per surface
-   cost = lambda b: effective_ripple_3_2(b, RippleBudget(n_lines=32)).sum()
+   cost = lambda b: effective_ripple_3_2(b, RippleBudget(n_lines=64)).sum()
    gradient = jax.grad(cost)(booz)                     # BoozerData of derivatives
 
 .. figure:: assets/effective_ripple_gradient.png
@@ -86,7 +86,10 @@ What it is for:
 Two cautions. The value is the caller's to converge: the default budget is
 within 5% in :math:`\epsilon_{\mathrm{eff}}` on the validation set (:doc:`validation`),
 ``RippleBudget`` sets the cost, and
-:func:`neo_jax.ripple_convergence` gives the change under a doubled budget. Near-omnigenous fields need the equilibrium
+:func:`neo_jax.ripple_convergence` warns if a doubled budget changes the value by
+more than 5%. Call it once for a new kind of field, it costs about 10
+evaluations. The derivative with respect to iota converges more slowly than the value
+(:doc:`validation`). Near-omnigenous fields need the equilibrium
 itself solved tightly (force tolerance 1e-12), because the geodesic integral
 cancels inside each well (:doc:`validation`).
 

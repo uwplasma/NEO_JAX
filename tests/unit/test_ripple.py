@@ -1,9 +1,11 @@
 """Bounce-integral effective ripple: analytic anchors, cross-code references, gradients, convergence."""
 
+import warnings
 from pathlib import Path
 
 import jax
 import numpy as np
+import pytest
 
 from neo_jax import BoozerData, RippleBudget, booz_xform_to_boozerdata_jax, effective_ripple_3_2, ripple_convergence
 
@@ -130,7 +132,30 @@ def test_one_period_fields_with_short_toroidal_structure_are_resolved_by_default
         want = _eps(booz, fine) ** (2 / 3)
         np.testing.assert_allclose(_eps(booz) ** (2 / 3), want, rtol=0.01)
         assert abs(_eps(booz, old) ** (2 / 3) / want - 1) > 0.1
-        assert ripple_convergence(booz)[1][0] < 0.1 < ripple_convergence(booz, old)[1][0]
+        assert ripple_convergence(booz)[1][0] < 0.05
+        with pytest.warns(RuntimeWarning, match=r"not converged on rows \[0\]"):
+            assert ripple_convergence(booz, old)[1][0] > 0.05
+
+
+def test_value_and_iota_derivative_do_not_depend_on_the_line_length():
+    """The window weights of the copies of a well in all field periods sum to a constant, so with enough lines 2, 3 and 6
+    transits give the same value and derivative with respect to iota.  The default is within 1 % and 10 % of them."""
+    booz = _torus([(0, 1, 0.15), (1, 0, -0.03), (1, 6, 0.01), (2, 9, 0.006)], iota=0.41, nfp=1)
+    f = jax.value_and_grad(lambda i, b: effective_ripple_3_2(BoozerData(**{**booz.__dict__, "iota": i}), b)[0] ** (2 / 3))
+    iota = jax.numpy.asarray(booz.iota, float)
+    want, *other = [f(iota, RippleBudget(n_lines=192, n_transits=t)) for t in (3, 2, 6)]
+    for value, slope in other:
+        np.testing.assert_allclose(value, want[0], rtol=1e-3)
+        np.testing.assert_allclose(slope, want[1], rtol=0.05)
+    value, slope = f(iota, RippleBudget())
+    np.testing.assert_allclose(value, want[0], rtol=0.01)
+    np.testing.assert_allclose(slope, want[1], rtol=0.1)
+
+
+def test_convergence_check_accepts_a_field_without_ripple():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert ripple_convergence(_torus([(1, 0, -0.1)], current=0.2, nfp=1), RippleBudget(n_lines=4))[1][0] < 0.05
 
 
 def test_gradient_forward_reverse_and_finite_difference_agree():

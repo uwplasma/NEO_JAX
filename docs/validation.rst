@@ -365,8 +365,8 @@ Default resolution
 The default :class:`~neo_jax.RippleBudget` is chosen so that
 :math:`\epsilon_{\mathrm{eff}}` is within 5% of a converged budget at s = 0.25, 0.5 and 0.9 of fields with 1 to 5
 periods (5e-5 % in absolute terms where it is below 1e-3 %). The table gives :math:`\epsilon_{\mathrm{eff}}` in percent.
-The reference has 384 nodes per toroidal turn, 16 pitch nodes, 128 well nodes, 12 transits and 32 lines (192 nodes, 6
-transits and 16 lines for the one-period field).
+The reference has 384 nodes per toroidal turn, 16 pitch nodes, 128 well nodes, 12 transits and 32 lines (192 nodes and 192 lines of 3 transits, with 4 pitch
+nodes and the equispaced levels, for the last two surfaces of the one-period field).
 
 .. list-table::
    :header-rows: 1
@@ -377,37 +377,81 @@ transits and 16 lines for the one-period field).
      - Reference
    * - nfp 1 QI
      - 0.988, 2.041, 5.710
-     - 1.028, 2.017, 5.747
-     - 1.029, 1.994, 5.727
+     - 1.024, 1.987, 5.732
+     - 1.029, 1.992, 5.733
    * - nfp 2 QA, 2.5% beta
      - 0.00424, 0.00749, 0.0526
-     - 0.00410, 0.00604, 0.0453
+     - 0.00410, 0.00605, 0.0451
      - 0.00409, 0.00608, 0.0453
    * - nfp 2 QI
      - 0.539, 0.558, 0.930
-     - 0.534, 0.539, 0.897
+     - 0.534, 0.537, 0.894
      - 0.534, 0.537, 0.895
    * - nfp 3 li383
      - 0.193, 1.039, 2.037
-     - 0.188, 0.972, 1.980
+     - 0.188, 0.971, 1.977
      - 0.188, 0.974, 1.981
    * - nfp 3 QI
      - 0.301, 0.422, 0.788
-     - 0.251, 0.366, 0.748
+     - 0.251, 0.366, 0.747
      - 0.251, 0.366, 0.747
    * - nfp 4 QH
      - 2.405, 7.077, 19.62
-     - 2.405, 7.074, 19.59
+     - 2.404, 7.071, 19.58
      - 2.405, 7.073, 19.59
    * - nfp 4 QI
      - 0.648, 0.610, 0.587
-     - 0.648, 0.613, 0.587
+     - 0.647, 0.612, 0.587
      - 0.648, 0.613, 0.587
 
 The nodes along the line follow the toroidal turn, because a field with one or two periods has as much toroidal
 structure per turn as one with four. The equispaced pitch levels resolve the pitch range between distant critical
-values of ``|B|``. :func:`neo_jax.ripple_convergence` doubles the budget and returns the relative change, at most
-1.3% on the fields of the table.
+values of ``|B|``. :func:`neo_jax.ripple_convergence` doubles the budget, returns the change and
+warns above 5%.
+
+Derivative with respect to iota
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A point at toroidal angle :math:`\varphi` of a line sits at :math:`\theta = \alpha + \iota \varphi`, so the derivative
+with respect to :math:`\iota` multiplies the error of the average over :math:`\alpha` by up to :math:`\varphi`. It
+converges with the number of lines, slowly, and not with their length. With 24 lines the value is within 1.2% and this
+derivative is off by up to a factor of two on most fields. With the default 48 lines it is (:math:`\epsilon_{\mathrm{eff}}` in percent, s = 0.5
+and 0.9, reference with 192 lines, 128 well nodes and 4 pitch nodes):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Field
+     - Default
+     - Reference
+   * - nfp 1 QI
+     - 6.00, 19.5
+     - 5.78, 19.4
+   * - nfp 2 QA, 2.5% beta
+     - 0.0291, -0.0005
+     - 0.0310, 0.0001
+   * - nfp 2 QI
+     - 2.22, -0.224
+     - 2.11, -0.218
+   * - nfp 3 li383
+     - -1.19, -13.9
+     - -0.96, -13.7
+   * - nfp 3 QI
+     - -0.565, -0.653
+     - -0.570, -0.599
+   * - nfp 4 QH
+     - -2.93, -5.79
+     - -3.00, -7.04
+
+The derivatives with respect to the largest :math:`|B|` harmonics are within 2% of the reference, 6% for the nfp 3 QI
+field at s = 0.5. The derivative with respect to :math:`\iota` is up to 35% off where it is small. The reference scatters
+too: 130 to 220 lines give -6.7 to -7.2 for the QH field at s = 0.9 and -0.81 to -0.91 for li383 at s = 0.5. The error
+is at most 0.35 :math:`\epsilon_{\mathrm{eff}}` per unit of :math:`\iota`, so a step of 0.01 in :math:`\iota` predicts
+the ripple to 0.35%. In an optimization that changes :math:`\iota`, accept a step on the value and not on the predicted
+change, and use ``n_lines=192`` if the ripple is the main term.
+Longer lines hold longer wells: raise ``n_well`` together with ``n_transits``. With 6 transits and 64 well nodes the
+nfp 3 QI field gives 0.375 at s = 0.5, and with 128 nodes 0.366, the value of the default and of the field-line
+integrator.
 
 DESC returns 3.0 to 3.1e-4 (against 4.7 to 4.8e-4) on the QI spectrum at every resolution and at zero, half and
 full pressure. DESC takes the geodesic curvature from the geometry of the equilibrium it fits to the wout, which has
