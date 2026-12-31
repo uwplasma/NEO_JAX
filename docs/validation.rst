@@ -310,7 +310,13 @@ unset ``max_wells`` to it; an explicit value below the count raises
 wells than slots returns NaN. The extrema of :math:`|B|` on a line bound the
 pitch panels. An unset ``max_critical`` is raised to their number in the same
 way. Under ``jit``, of more extrema than ``max_critical`` those that nearly
-coincide in :math:`|B|` are left out and the call warns. A field with about four wells per period and
+coincide in :math:`|B|` are left out and the call warns. The default
+:math:`4 n_{fp}(n_\mathrm{transits} + n_\mathrm{extension})`, at least 64, holds
+every line of 36 of 43 solved VMEX examples at four radii. The other seven are
+``li383_low_res`` (129 extrema against 84), ``QI_stel_seed_3127`` (94 against
+84) and five fields with :math:`\iota` near zero. On the first two the default changes the
+proxies by at most 0.5%. Twice the slots on the quasi-helical
+surface take 3.4 times the time and 1.7 times the memory. A field with about four wells per period and
 nfp = 2 needs 28 slots against the default 20. On the CPU of a 36-core
 workstation the fast-ion kernel takes 6.6 s with 20 slots, 8.0 s with 28 and
 10.7 s with 48 (0.49, 0.65 and 1.00 s on one RTX A4000), and the count itself
