@@ -1,6 +1,7 @@
 """Gamma_c / Gamma_alpha kernels on analytic Boozer fields: omnigenous limit, bounds, forward-mode vs finite differences."""
 
 import dataclasses
+import warnings
 from pathlib import Path
 
 import jax
@@ -82,7 +83,7 @@ def test_well_slots_follow_the_field():
 
 def test_critical_slots_follow_the_field():
     """``B = 1 + 0.05 cos(4 nfp phi)`` has an extremum on every second node of a line and none inside a cell: 79 on the
-    5 transits, against 40 default slots."""
+    5 transits, against 70 default slots."""
     assert size_budget(_data([0.05], [0], [4 * NFP]), BUDGET).max_critical == 80
 
 
@@ -94,20 +95,37 @@ def _li383():
 
 
 @pytest.mark.parametrize("through_vmex", [False, True])
-def test_more_extrema_than_slots_under_jit_warns_and_stays_finite(through_vmex):
-    """VMEX's ``li383_low_res`` at s = 0.6 has 87 extrema on a line of 5 transits, against 64 default slots.  Under
-    ``jit`` (also through the jitted rows of VMEX) nearly equal pitch levels are left out: finite values near those of
-    the sized budget, a warning and a finite gradient."""
+def test_li383_fits_the_default_slots_under_jit(through_vmex):
+    """VMEX's ``li383_low_res`` at s = 0.6 has 87 extrema on a line of 5 transits, 44 of them maxima.  The default slots
+    hold them under ``jit`` (also through the jitted rows of VMEX): value and gradient equal those of the sized budget
+    and nothing warns."""
     booz = _li383()
-    run = lambda b: fast_ion_proxies(dataclasses.replace(booz, bmnc=b), BUDGET)
+    sized = dataclasses.replace(BUDGET, max_critical=88)
+    run = lambda b, budget: fast_ion_proxies(dataclasses.replace(booz, bmnc=b), budget)
+    traced = run
     if through_vmex:
         adapter = pytest.importorskip("vmex.core.fastion")
-        run = lambda b: adapter._proxies(dataclasses.replace(booz, bmnc=b), BUDGET, 0.6)
-    with pytest.warns(RuntimeWarning, match="more than max_critical = 64 extrema"):
-        value, grad = jax.jit(jax.value_and_grad(lambda b: jnp.ravel(run(b)[0])[0]))(booz.bmnc)
+        traced = lambda b, budget: adapter._proxies(dataclasses.replace(booz, bmnc=b), budget, 0.6)
+    first = lambda f, budget: jax.value_and_grad(lambda b: jnp.ravel(f(b, budget)[0])[0])
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="fast_ion_proxies")
+        value, grad = jax.jit(first(traced, BUDGET))(booz.bmnc)
         jax.effects_barrier()
-    assert size_budget(booz, BUDGET).max_critical > 64 and np.all(np.isfinite(grad))
-    np.testing.assert_allclose(value, fast_ion_proxies(booz, BUDGET)[0][0], rtol=0.05)
+    want, want_grad = jax.jit(first(run, sized))(booz.bmnc)
+    np.testing.assert_allclose(value, want, rtol=1e-12)
+    np.testing.assert_allclose(grad, want_grad, atol=1e-10 * np.abs(want_grad).max())
+
+
+@pytest.mark.parametrize("slots, effect", [(64, "gradients are unreliable"), (32, "44 of them maxima. The result is unreliable")])
+def test_too_few_critical_slots_warn_and_stay_finite(slots, effect):
+    """The 87 extrema of ``li383_low_res`` against 64 slots (the maxima fit) and 32 (they do not): finite value and
+    gradient, and a warning that names the effect, the slots needed and the argument."""
+    booz = _li383()
+    budget = dataclasses.replace(BUDGET, max_critical=slots)
+    with pytest.warns(RuntimeWarning, match=rf"87 extrema.*max_critical = {slots}, .*{effect}.*max_critical=87"):
+        value, grad = jax.jit(jax.value_and_grad(lambda b: fast_ion_proxies(dataclasses.replace(booz, bmnc=b), budget)[0][0]))(booz.bmnc)
+        jax.effects_barrier()
+    assert np.isfinite(value) and np.all(np.isfinite(grad))
 
 
 def test_pitch_batches_reproduce_a_single_batch():

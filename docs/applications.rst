@@ -139,11 +139,9 @@ nodes on each piece. The default 64 suffice on the QA and QH fields tested. QI f
 with a nearly flat :math:`|B|` can need 128.
 ``FastIonBudget.pitch_batch`` sets how many pitch values of a field line are evaluated
 together and with it the peak memory: at the default budget on a four-period
-quasi-helical surface one value peaks at 1.9 GB on a CPU and its forward-mode
-tangent at 3.3 GB. Reverse mode recomputes each batch instead of storing its well
-arrays, and evaluates the :math:`\Gamma_\alpha` events one field line at a time: the
-gradient of :math:`\Gamma_\alpha` peaks at 4.5 GB, and at 4.9 GB on a CPU when it is
-taken through an equilibrium solve. Several surfaces are held together, so the
+quasi-helical surface one value peaks at 1.2 GB on a CPU and the gradient of
+:math:`\Gamma_\alpha` at 3.6 GB. Reverse mode recomputes each batch instead of storing
+its arrays. Several surfaces are held together, so the
 peak grows with their number.
 
 Example: radial survey from a Boozer file

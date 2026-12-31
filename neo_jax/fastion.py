@@ -46,7 +46,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from .data_models import BoozerData
-from .ripple import _cubic, _extrema, _gl, _pder, _peval, _root_v, _series, _smooth_step, _stationary, size_budget
+from .ripple import _critical_slots, _cubic, _extrema, _gl, _pder, _peval, _root_v, _series, _smooth_step, _stationary, size_budget
 
 __all__ = ["FastIonBudget", "fast_ion_proxies"]
 
@@ -60,7 +60,7 @@ class FastIonBudget:
     critical-value panels and of ``n_panel`` extra equispaced panels, ``n_well`` nodes on each piece of a well,
     ``n_level`` shared pitch levels and ``threshold_width`` for ``Gamma_alpha``; ``pitch_batch`` pitch values
     of a line are evaluated together (bounds the memory of the well arrays); ``max_wells`` as in
-    :class:`~neo_jax.ripple.RippleBudget`; ``max_critical`` (default ``4 nfp (n_transits + n_extension)``, at least 64)
+    :class:`~neo_jax.ripple.RippleBudget`; ``max_critical`` (default ``7 nfp (n_transits + n_extension)``, at least 64)
     caps the extrema of ``|B|`` on a line at which the wells are cut and which bound the pitch panels (of more, the minima
     are not cut and the panels leave out levels that nearly coincide, with a warning)."""
 
@@ -83,34 +83,48 @@ class FastIonBudget:
     hazard: float = 5.0            # event survival exp(-hazard m): a full well in the way blocks with e^-5
     threshold_width: float = 0.2   # half-width in gamma* of the smoothstep around 0.2; wider gives Gamma_alpha > 0 at gamma* = 0
     rho_units: bool = False        # ratio in (rho, alpha) instead of Velasco's (s, alpha); for cross-checks
-    pitch_batch: int = 256
+    pitch_batch: int = 128
 
 
-def _warn_thinned(thinned, ncrit):
-    if thinned:
-        warnings.warn(f"fast_ion_proxies: |B| has more than max_critical = {ncrit} extrema on a field line, so some pitch "
-                      "levels between them are left out. Size the budget with neo_jax.size_budget before jax.jit, or raise "
-                      "max_critical.", RuntimeWarning, stacklevel=2)
+def _warn_slots(extrema, maxima, ncrit):
+    if extrema <= ncrit:
+        return
+    if maxima > ncrit:
+        effect = (f"{maxima} of them maxima. The result is unreliable: parts of the wells are not integrated accurately, and "
+                  "the proxies can be off by tens of percent.")
+    else:
+        effect = "so some pitch levels are left out. The values change little, but their gradients are unreliable."
+    warnings.warn(f"fast_ion_proxies: a field line has {extrema} extrema of |B|, more than max_critical = {ncrit}, {effect} "
+                  f"Set FastIonBudget(max_critical={extrema}) or more, or call neo_jax.size_budget before jax.jit.",
+                  RuntimeWarning, stacklevel=2)
+
+
+def _peak(cB, t):
+    """Whether ``|B|`` curves down at the points ``t`` (N, 3) of the cells."""
+    return cB[:, None, 2] + 3 * cB[:, None, 3] * t < 0
 
 
 def _cuts(cB, ta, tb, h, size):
-    """The edges of the pieces of one line between its extrema of ``|B|`` (``size + 2`` edges with both ends of the line,
-    padded at the far one).  Of more than ``size`` extrema the maxima are kept, the highest first: a cut at a minimum only
-    adds nodes."""
+    """The ``size + 1`` pieces of one line between its extrema of ``|B|``: left end, right end and lowest ``|B|``, padded
+    with empty pieces at the far end of the line.  Of more than ``size`` extrema the maxima are kept, the highest first: a
+    cut at a minimum only adds nodes."""
     n = cB.shape[0]
     t = jnp.stack([jnp.zeros_like(ta), ta, tb], -1)
-    peak = cB[:, None, 2] + 3 * cB[:, None, 3] * t < 0
     B = _peval(cB[:, None], t)
-    rank, k = jax.lax.top_k(jnp.where(_extrema(cB, ta, tb), jnp.where(peak, B, -B), -jnp.inf).ravel(), size)
+    rank, k = jax.lax.top_k(jnp.where(_extrema(cB, ta, tb), jnp.where(_peak(cB, t), B, -B), -jnp.inf).ravel(), size)
     k = jnp.sort(jnp.where(rank > -jnp.inf, k, 3 * n))
+    ends = jnp.append(B.ravel(), _peval(cB[-1], 1.0))
+    low = lambda side: jax.ops.segment_min(ends, jnp.searchsorted(k, jnp.arange(3 * n + 1), side=side), size + 1)
+    low = jax.lax.stop_gradient(jnp.minimum(low("left"), low("right")))      # an extremum belongs to both of its pieces
     used, k = k < 3 * n, jnp.minimum(k, 3 * n - 1)
     c, t = cB[k // 3], jax.lax.stop_gradient(t.ravel()[k])
     slope, curv = _pder(c, t), 2 * c[:, 2] + 6 * c[:, 3] * t
     t = t - (slope - jax.lax.stop_gradient(slope)) / jnp.where(used & (curv != 0), curv, jnp.inf)      # implicit derivative of the root
-    return jnp.concatenate([jnp.zeros(1), jnp.where(used, (k // 3 + t) * h, n * h), jnp.full(1, n * h)])
+    x = jnp.where(used, (k // 3 + t) * h, n * h)
+    return jnp.append(0.0, x), jnp.append(x, n * h), low
 
 
-def _wells(cs, pcs, edges, h, b, iota, dG, ip, nstart, ramp, nwell, nquad, sign, scale):
+def _wells(cs, pcs, pieces, h, b, iota, dG, ip, nstart, ramp, nwell, nquad, sign, scale):
     """Per-well ``(window weight, v tau, N, D, midpoint)`` of one line at pitch ``b``; ``N, D`` are
     ``d_alpha J`` and ``d_s J`` over ``|Ghat|`` and ``tan(pi gamma*/2) = N / |D|``."""
     cB, cT, cS = cs
@@ -134,8 +148,8 @@ def _wells(cs, pcs, edges, h, b, iota, dG, ip, nstart, ramp, nwell, nquad, sign,
     # below the level.
     mid = jnp.where(valid, 0.5 * (r1 + r2), 0.0)
     start = jnp.where(valid, r1, n * h)
-    k = jnp.maximum(jnp.searchsorted(start, edges[1:]) - 1, 0)            # the last well that starts before the piece ends
-    left, right = jnp.maximum(edges[:-1], start[k]), jnp.minimum(edges[1:], r2[k])
+    k = jnp.maximum(jnp.searchsorted(start, pieces[1]) - 1, 0)            # the last well that starts before the piece ends
+    left, right = jnp.maximum(pieces[0], start[k]), jnp.minimum(pieces[1], r2[k])
     half = 0.5 * jnp.maximum(right - left, 0.0)[:, None]
     phi = 0.5 * (left + right)[:, None] + half * jnp.sin(ang)
     wq = half * 0.5 * jnp.pi * jnp.cos(ang) * w
@@ -198,7 +212,7 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
     nstart = nfp * nturn * nper
     L, h = 2 * jnp.pi * nturn, 2 * jnp.pi * (nturn + bud.n_extension) / n
     nwell = bud.max_wells or 2 * nfp * nturn + 4
-    ncrit = bud.max_critical or max(64, 4 * nfp * (nturn + bud.n_extension))
+    ncrit = bud.max_critical or _critical_slots(nfp, bud)
     th = jnp.arange(bud.n_surface) * 2 * jnp.pi / bud.n_surface
     TH, PH = jnp.meshgrid(th, th / nfp, indexing="ij")
     Bg = _series(amp, xm, xn, TH, PH)[0]
@@ -225,16 +239,22 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
 
     def levels(cB, Bn, ta, tb, uniform=True):
         t = jax.lax.stop_gradient(jnp.stack([jnp.zeros(n), ta, tb], -1))
-        cand = jnp.where(_extrema(cB, ta, tb), _peval(cB[:, None], t), jnp.nan).ravel()
-        ncand, top = (~jnp.isnan(cand)).sum(), jnp.fmax(Bn.max(), jnp.nanmax(cand))      # a maximum between nodes can exceed Bn.max()
+        found = _extrema(cB, ta, tb)
+        cand = jnp.where(found, _peval(cB[:, None], t), jnp.nan).ravel()
+        count, top = jnp.stack([found.sum(), (found & _peak(cB, t)).sum()]), jnp.fmax(Bn.max(), jnp.nanmax(cand))      # a maximum between nodes can exceed Bn.max()
         cs = jnp.sort(jnp.where(jnp.isnan(cand), top, cand))
         gap = jnp.diff(cs, prepend=-jnp.inf)                    # of more than ncrit levels those closest to the one below go
         pick = jnp.sort(jax.lax.top_k(jax.lax.stop_gradient(gap), ncrit)[1])
         low = jnp.minimum(Bn.min(), cs[0])
         crit = jnp.concatenate([cs[pick], Bn[:1], Bn[-1:], top[None]]
                                + ([low + (top - low) * unif] if uniform else []))
-        crit = jnp.sort(crit)
-        return crit, crit[1:] - crit[:-1] > 1e-9 * (top - low), ncand > ncrit
+        return jnp.sort(crit), 1e-9 * (top - low), count
+
+    def panels(edges, width):
+        """Ends of the panels between sorted ``edges`` and which are wider than ``width``, those first."""
+        live = jnp.diff(edges) > width
+        order = jnp.argsort(~live)
+        return edges[:-1][order], edges[1:][order], live[order]
 
     # Lagrange map from the panel nodes to a dense Gauss rule: the well integrals are evaluated on the
     # panel nodes, and gamma_c^2 = (2/pi atan(N/|D|))^2, which has narrow resonances where the poloidal
@@ -249,17 +269,41 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
     P = jnp.asarray(P)
     sd, dsd = td * td * (3 - 2 * td), 6 * td * (1 - td)      # the map of the panel nodes
 
-    def wells(cs, pcs, edges, b):
-        # checkpointed batches: reverse mode keeps only the pitch values of each batch, not its (pitch, well, node) arrays
-        return jax.lax.map(jax.checkpoint(lambda b: _wells(cs, pcs, edges, h, b, iota, dG, diota, nstart, ramp * L, nwell,
-                                                           nquad, sign, scale)), b, batch_size=bud.pitch_batch)
+    share = [-(-(ncrit + 1) * j // 4) for j in (1, 2, 3, 4)]
+
+    def wells(cs, pcs, cuts, b, live):
+        """The wells of one line at the pitches ``b`` of the panels ``live``.  Unused slots cost little time: a batch without
+        a live pitch is skipped, and each batch takes the smallest quarter of the slots that holds its pieces below ``b``.
+        The batches are checkpointed: reverse mode keeps only their pitch values, not the (pitch, piece, node) arrays."""
+        size = min(bud.pitch_batch, b.size)
+        pad = -b.size % size
+        x = jnp.pad(b, (0, pad), mode="edge").reshape(-1, size), jnp.pad(live, (0, pad)).reshape(-1, size)
+        far = n * h
+
+        def run(pieces, m):
+            return lambda b: jax.vmap(lambda b: _wells(cs, pcs, [a[:m] for a in pieces], h, b, iota, dG, diota, nstart,
+                                                       ramp * L, nwell, nquad, sign, scale))(b)
+
+        @jax.checkpoint
+        def batch(x):
+            b, live = x
+            left, right, low = cuts
+            here = (low < b.max()) & (right > left)
+            order = jnp.argsort(~here)
+            pieces = [jnp.where(here[order], a[order], far) for a in (left, right)]
+            skip = lambda b: jax.tree.map(lambda a: jnp.zeros(a.shape, a.dtype), jax.eval_shape(run(pieces, 1), b))
+            tier = jnp.where(live.any(), 1 + jnp.searchsorted(jnp.asarray(share), here.sum()), 0)
+            return jax.lax.switch(tier, [skip] + [run(pieces, m) for m in share], b)
+
+        out = jax.lax.map(batch, x)
+        return jax.tree.map(lambda a: a.reshape(-1, *a.shape[2:])[:b.size], out)
 
     def gamma_c_line(alpha):
         cs, pcs, Bn, ta, tb, cuts = line_data(alpha)
-        edges, live, thinned = levels(cs[0], Bn, ta, tb)
-        lo, hi = edges[:-1], edges[1:]
+        edges, width, count = levels(cs[0], Bn, ta, tb)
+        lo, hi, live = panels(edges, width)
         bq = jnp.where(live[:, None], lo[:, None] + (hi - lo)[:, None] * sg, jax.lax.stop_gradient(0.5 * (edges[0] + edges[-1])))
-        (win, vt, Nn, Dn, _), over = wells(cs, pcs, cuts, bq.ravel())
+        (win, vt, Nn, Dn, _), over = wells(cs, pcs, cuts, bq.ravel(), jnp.repeat(live, bud.n_pitch))
         npanel = lo.shape[0]
         sh = lambda a: a.reshape(npanel, bud.n_pitch, nwell)
         okp = jnp.all(sh(vt) > 0, axis=1)                          # well present at every node of the panel
@@ -268,52 +312,46 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
         gam = (2 / jnp.pi) * jnp.arctan2(jnp.where(okp[:, None, :], Nd, 1.0), jnp.where(okp[:, None, :], jnp.abs(Dd), 1.0))
         bd = lo[:, None] + (hi - lo)[:, None] * sd                   # (panel, dense)
         wpd = jnp.where(live, hi - lo, 0.0)[:, None] * dsd * wd / bd**2
-        return jnp.sum(wpd * (wv * gam**2).sum(-1)), over.any(), thinned
+        return jnp.sum(wpd * (wv * gam**2).sum(-1)), over.any(), count
 
     alpha = (jnp.arange(bud.n_lines) + 0.5) * 2 * jnp.pi / bud.n_lines
-    S, over_c, thinned = jax.lax.map(gamma_c_line, alpha)
-    jax.debug.callback(_warn_thinned, thinned.any(), ncrit)
+    S, over_c, count = jax.lax.map(gamma_c_line, alpha)
+    jax.debug.callback(_warn_slots, *count.max(0), ncrit)
     gamma_c = jnp.pi / (8 * jnp.sqrt(2.0)) * S.mean() / norm
 
     # Gamma_alpha: the panels are bounded by the critical levels of every line (so the well topology of all
     # lines is constant on each panel and the b integrand is smooth) and a global uniform grid
-    nb, nl = bud.n_bin, bud.n_level
-    td_a, wd_a = _gl(bud.n_dense_alpha)
+    nb, nl, nA, nd = bud.n_bin, bud.n_level, bud.n_pitch_alpha, bud.n_dense_alpha
+    td_a, wd_a = _gl(nd)
     sd_a, dsd_a = td_a * td_a * (3 - 2 * td_a), 6 * td_a * (1 - td_a)
-    def line_levels(a):
-        cs, _, Bn, ta, tb, _ = line_data(a)
-        return levels(cs[0], Bn, ta, tb, False)[0]
-
-    crit = jax.lax.map(line_levels, alpha)
-    bmin, bmax = Bg.min(), Bg.max()
-    edges = jnp.sort(jnp.concatenate([crit.ravel(), bmin + (bmax - bmin) * jnp.arange(nl + 1) / nl]))
-    lo, hi = edges[:-1, None], edges[1:, None]
-    live = hi - lo > 1e-9 * (bmax - bmin)
-    xa = _gl(bud.n_pitch_alpha)[0]
+    xa = _gl(nA)[0]
     sa = xa * xa * (3 - 2 * xa)
-    npan, nA, nd = lo.shape[0], bud.n_pitch_alpha, bud.n_dense_alpha
-    bl = jnp.where(live, lo + (hi - lo) * sa, jax.lax.stop_gradient(0.5 * (bmin + bmax))).ravel()
     PA = np.ones((nd, nA))
     for q in range(nA):
         for j in range(nA):
             if j != q:
                 PA[:, q] *= (td_a - xa[j]) / (xa[q] - xa[j])
     PA = jnp.asarray(PA)
-    bd = lo + (hi - lo) * sd_a                                   # (panel, dense) pitch values
-    wl = (jnp.where(live, hi - lo, 0.0) * dsd_a * wd_a / bd**2).ravel()
-    nlev = npan * nd
 
-    def alpha_line(a):
-        # wells at the panel nodes, then the dense pitch rule: gamma_c* has narrow resonances where D = 0
-        cs, pcs, *_, cuts = line_data(a)
-        (win, vt, Nn, Dn, mid), over = wells(cs, pcs, cuts, bl)
-        sh = lambda x: x.reshape(npan, nA, nwell)
-        okp = jnp.all(sh(vt) > 0, axis=1)
-        dn = lambda x: (jnp.einsum("mq,pqw->pmw", PA, sh(x)) * okp[:, None, :]).reshape(nlev, nwell)
-        return dn(win * vt), dn(Nn), dn(Dn), a + iota * dn(mid), over.any(), dn(win)
+    def alpha_data(a):
+        cs, pcs, Bn, ta, tb, cuts = line_data(a)
+        return cs, pcs, cuts, levels(cs[0], Bn, ta, tb, False)[0]
 
-    wv, Nn, Dn, lab, over_a, wn = jax.lax.map(alpha_line, alpha)      # (line, level, well)
-    lv = jnp.broadcast_to(jnp.arange(nlev)[:, None], wv.shape[1:])
+    *data, crit = jax.lax.map(alpha_data, alpha)
+    bmin, bmax = Bg.min(), Bg.max()
+    grid = jnp.sort(jnp.concatenate([crit.ravel(), bmin + (bmax - bmin) * jnp.arange(nl + 1) / nl]))
+    lo, hi, live = panels(grid, 1e-9 * (bmax - bmin))
+    size = min(max(1, bud.pitch_batch // nA), live.size)          # panels of one group of pitch_batch pitches
+    pad = -live.size % size
+    lo, hi, live = (jnp.pad(a, (0, pad), mode=m)[:, None] for a, m in ((lo, "edge"), (hi, "edge"), (live, "constant")))
+    bl = jnp.where(live, lo + (hi - lo) * sa, lo).ravel()
+
+    def alpha_line(x):
+        cs, pcs, cuts = x
+        out, over = wells(cs, pcs, cuts, bl, jnp.repeat(live, nA))
+        return [v.reshape(-1, size, nA, nwell) for v in out], over.any()
+
+    nodal, over_a = jax.lax.map(alpha_line, data)                 # wells at the panel nodes, (line, group, panel, node, well)
 
     def events(line):
         """Per line: ``gamma*``, the precession direction and the cubic B-spline (C2) bins and weights of each
@@ -329,26 +367,46 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
         cub = (1 - t) ** 3 / 6, (3 * t**3 - 6 * t**2 + 4) / 6, (-3 * t**3 + 3 * t**2 + 3 * t + 1) / 6, t**3 / 6
         return gam, direction, [(i0 + j - 1) % nb for j in range(4)], cub, jnp.where(on, wn, 0.0)
 
-    # one line at a time (checkpointed): the (level, well) arrays of all lines together dominate the memory
-    def deposit(line):
-        gam, _, ij, cub, present = events(line)
-        binned = lambda v: sum(jnp.zeros((nlev, nb)).at[lv, i].add(v * c) for i, c in zip(ij, cub))
-        return binned(present * _step(gam, bud.threshold_width)), binned(present * _step(-gam, bud.threshold_width))
+    def alpha_panels(x):
+        """The integrals over a group of panels.  The levels are independent, so a group needs all lines but no other group."""
+        lo, hi, live, nodal = x
+        nlev = size * nd
+        bd = lo + (hi - lo) * sd_a                               # (panel, dense) pitch values
+        wl = (jnp.where(live, hi - lo, 0.0) * dsd_a * wd_a / bd**2).ravel()
+        lv = jnp.broadcast_to(jnp.arange(nlev)[:, None], (nlev, nwell))
 
-    lines = (wv, Nn, Dn, lab, wn)
-    mo, mi = (m.sum(0) for m in jax.lax.map(jax.checkpoint(deposit), lines))
-    fw, bw, anyin = _first_event(mo.T, mi.T, bud.hazard)
+        def dense(x):
+            # the dense pitch rule: gamma_c* has narrow resonances where D = 0
+            a, (win, vt, Nn, Dn, mid) = x
+            okp = jnp.all(vt > 0, axis=1)
+            dn = lambda x: (jnp.einsum("mq,pqw->pmw", PA, x) * okp[:, None, :]).reshape(nlev, nwell)
+            return dn(win * vt), dn(Nn), dn(Dn), a + iota * dn(mid), dn(win)
 
-    def lost(line):
-        _, direction, ij, cub, _ = events(line)
-        plus = 0.5 * (1.0 + direction)
-        per_well = (plus * sum(fw[i, lv] * c for i, c in zip(ij, cub))
-                    + (1.0 - plus) * sum(bw[i, lv] * c for i, c in zip(ij, cub))) * anyin[lv]
-        return jnp.sum(line[0] * per_well, -1)
+        lines = jax.lax.map(dense, (alpha, nodal))                # (line, level, well)
 
+        def deposit(line):
+            gam, _, ij, cub, present = events(line)
+            binned = lambda v: sum(jnp.zeros((nlev, nb)).at[lv, i].add(v * c) for i, c in zip(ij, cub))
+            return binned(present * _step(gam, bud.threshold_width)), binned(present * _step(-gam, bud.threshold_width))
+
+        mo, mi = (m.sum(0) for m in jax.lax.map(deposit, lines))
+        fw, bw, anyin = _first_event(mo.T, mi.T, bud.hazard)
+
+        def lost(line):
+            _, direction, ij, cub, _ = events(line)
+            plus = 0.5 * (1.0 + direction)
+            per_well = (plus * sum(fw[i, lv] * c for i, c in zip(ij, cub))
+                        + (1.0 - plus) * sum(bw[i, lv] * c for i, c in zip(ij, cub))) * anyin[lv]
+            return jnp.sum(line[0] * per_well, -1)
+
+        return jnp.sum(wl * jax.lax.map(lost, lines).sum(0)), jnp.sum(wl * lines[0].sum((0, 2)))
+
+    # checkpointed: reverse mode does not store the (line, level, well) arrays of all groups together
+    groups = *(a.reshape(-1, size, 1) for a in (lo, hi, live)), [jnp.moveaxis(v, 1, 0) for v in nodal]
+    none = lambda x: (jnp.zeros(()), jnp.zeros(()))
+    lost, seen = jax.lax.map(jax.checkpoint(lambda x: jax.lax.cond(x[2].any(), alpha_panels, none, x)), groups)
     scale_a = 0.25 / (bud.n_lines * norm)
-    gamma_alpha = scale_a * jnp.sum(wl * jax.lax.map(jax.checkpoint(lost), lines).sum(0))
-    f_trapped = scale_a * jnp.sum(wl * jnp.sum(wv, (0, 2)))
+    gamma_alpha, f_trapped = scale_a * lost.sum(), scale_a * seen.sum()
     bad = over_c.any() | over_a.any()
     return tuple(jnp.where(bad, jnp.nan, v) for v in (gamma_c, gamma_alpha, f_trapped))
 

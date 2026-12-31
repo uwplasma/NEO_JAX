@@ -309,14 +309,22 @@ unset ``max_wells`` to it; an explicit value below the count raises
 ``ValueError``; under ``jit`` the budget applies as given and a line with more
 wells than slots returns NaN. The extrema of :math:`|B|` on a line bound the
 pitch panels. An unset ``max_critical`` is raised to their number in the same
-way. Under ``jit``, of more extrema than ``max_critical`` those that nearly
-coincide in :math:`|B|` are left out and the call warns. The default
-:math:`4 n_{fp}(n_\mathrm{transits} + n_\mathrm{extension})`, at least 64, holds
-every line of 36 of 43 solved VMEX examples at four radii. The other seven are
-``li383_low_res`` (129 extrema against 84), ``QI_stel_seed_3127`` (94 against
-84) and five fields with :math:`\iota` near zero. On the first two the default changes the
-proxies by at most 0.5%. Twice the slots on the quasi-helical
-surface take 3.4 times the time and 1.7 times the memory. A field with about four wells per period and
+way. Under ``jit`` the default
+:math:`7 n_{fp}(n_\mathrm{transits} + n_\mathrm{extension})`, at least 64, holds
+every line of 39 of 43 solved VMEX examples at four radii, among them
+``li383_low_res`` (129 extrema, 147 slots). The other four have :math:`\iota`
+near zero. Unused slots cost little: empty groups of pitch values are skipped.
+
+With more extrema than slots the result is finite and the call issues a
+``RuntimeWarning`` with the number needed. The values stay within 0.8% as long
+as the maxima of :math:`|B|` fit, but the gradients are unreliable: with 84
+slots on ``li383_low_res`` at s = 0.77 the gradient of :math:`\Gamma_c` is off by
+14%, and that of :math:`\Gamma_\alpha` is four times too long. If the maxima do
+not fit either, the values can be off by tens of percent. Set ``FastIonBudget(max_critical=...)`` or pass the budget through
+``size_budget`` before ``jax.jit``. The warning is a JAX callback, which
+``jax.export`` does not support, so ``fast_ion_proxies`` cannot be exported.
+
+A field with about four wells per period and
 nfp = 2 needs 28 slots against the default 20. On the CPU of a 36-core
 workstation the fast-ion kernel takes 6.6 s with 20 slots, 8.0 s with 28 and
 10.7 s with 48 (0.49, 0.65 and 1.00 s on one RTX A4000), and the count itself
