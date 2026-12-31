@@ -119,7 +119,9 @@ def _cubic(y, dy, h):
 
 
 def _stationary(c):
-    """Sorted interior roots of p'(t) for cubics c (..., 4); absent roots sit at t = 1."""
+    """Sorted interior roots of p'(t) for cubics c (..., 4); absent roots sit at t = 1.  Not differentiated: where they
+    matter the caller adds the implicit derivative, and sqrt(0) of a cell without roots would turn reverse mode into NaN."""
+    c = jax.lax.stop_gradient(c)
     a, bq, cq = 3 * c[..., 3], 2 * c[..., 2], c[..., 1]
     disc = bq * bq - 4 * a * cq
     sq = jnp.sqrt(jnp.maximum(disc, 0.0))
@@ -326,7 +328,7 @@ def size_budget(booz: BoozerData, budget):
         raise ValueError(f"max_wells = {budget.max_wells} is below the {wells} wells that start on a field line "
                          "at one pitch; raise it or leave it unset")
     ncrit = int(ncrit.max())
-    if hasattr(budget, "n_level") and budget.max_critical is None and ncrit >= 4 * nfp * (nturn + budget.n_extension):
+    if hasattr(budget, "n_level") and budget.max_critical is None and ncrit >= max(64, 4 * nfp * (nturn + budget.n_extension)):
         budget = replace(budget, max_critical=4 * (ncrit // 4 + 1))
     default = 2 * nfp * nturn + 4
     return budget if budget.max_wells or wells < default else replace(budget, max_wells=4 * (wells // 4 + 1))
