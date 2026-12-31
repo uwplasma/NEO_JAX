@@ -1,6 +1,7 @@
 """Gamma_c / Gamma_alpha kernels on analytic Boozer fields: omnigenous limit, bounds, forward-mode vs finite differences."""
 
 import dataclasses
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -81,14 +82,32 @@ def test_well_slots_follow_the_field():
 
 def test_critical_slots_follow_the_field():
     """``B = 1 + 0.05 cos(4 nfp phi)`` has an extremum on every second node of a line and none inside a cell: 79 on the
-    5 transits.  Too few slots for them are refused on concrete data and give NaN under ``jit``."""
-    field = _data([0.05], [0], [4 * NFP])
-    assert size_budget(field, BUDGET).max_critical == 80
-    short = dataclasses.replace(BUDGET, max_critical=78)
-    with pytest.raises(ValueError, match="below the 79 extrema"):
-        size_budget(field, short)
-    out = jax.jit(lambda b: fast_ion_proxies(dataclasses.replace(field, bmnc=b), dataclasses.replace(short, max_wells=20)))(field.bmnc)
-    assert np.all(np.isnan(out))
+    5 transits, against 40 default slots."""
+    assert size_budget(_data([0.05], [0], [4 * NFP]), BUDGET).max_critical == 80
+
+
+def _li383():
+    with np.load(Path(__file__).parent / "fixtures" / "li383_low_res_boozer.npz") as f:
+        z = jnp.zeros_like(f["bmnc"])
+        return BoozerData(rmnc=z, zmns=z, lmns=z, nfp=3, ixm=f["ixm"], ixn=f["ixn"],
+                          **{k: jnp.asarray(f[k]) for k in ("bmnc", "es", "iota", "curr_pol", "curr_tor")})
+
+
+@pytest.mark.parametrize("through_vmex", [False, True])
+def test_more_extrema_than_slots_under_jit_warns_and_stays_finite(through_vmex):
+    """VMEX's ``li383_low_res`` at s = 0.6 has 87 extrema on a line of 5 transits, against 60 default slots.  Under
+    ``jit`` (also through the jitted rows of VMEX) nearly equal pitch levels are left out: finite values near those of
+    the sized budget, a warning and a finite gradient."""
+    booz = _li383()
+    run = lambda b: fast_ion_proxies(dataclasses.replace(booz, bmnc=b), BUDGET)
+    if through_vmex:
+        adapter = pytest.importorskip("vmex.core.fastion")
+        run = lambda b: adapter._proxies(dataclasses.replace(booz, bmnc=b), BUDGET, 0.6)
+    with pytest.warns(RuntimeWarning, match="more than max_critical = 60 extrema"):
+        value, grad = jax.jit(jax.value_and_grad(lambda b: jnp.ravel(run(b)[0])[0]))(booz.bmnc)
+        jax.effects_barrier()
+    assert size_budget(booz, BUDGET).max_critical > 60 and np.all(np.isfinite(grad))
+    np.testing.assert_allclose(value, fast_ion_proxies(booz, BUDGET)[0][0], rtol=0.05)
 
 
 def test_pitch_batches_reproduce_a_single_batch():
@@ -123,7 +142,7 @@ def _line(amp, damp, xm, xn, alpha, iota, n, turns):
     brk = jnp.stack([jnp.zeros(n), ta, tb, jnp.ones(n)], -1)
     iv = jnp.repeat(jnp.arange(n), 3)
     t0 = brk[:, :3].ravel()
-    return ((cB, cT, cS), (iv, t0, brk[:, 1:].ravel(), _peval(cB[iv], t0)), _cuts(cB, ta, tb, h, 2 * n)[0]), h
+    return ((cB, cT, cS), (iv, t0, brk[:, 1:].ravel(), _peval(cB[iv], t0)), _cuts(cB, ta, tb, h, n)), h
 
 
 def test_long_well_with_many_humps_matches_adaptive_quadrature():

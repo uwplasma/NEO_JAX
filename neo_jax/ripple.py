@@ -303,8 +303,8 @@ def size_budget(booz: BoozerData, budget):
     """``budget`` (a :class:`RippleBudget` or :class:`~neo_jax.fastion.FastIonBudget`) with an unset ``max_wells``
     raised, where the concrete field needs it, to the most wells of the Hermite ``|B|`` that start in the window of
     one of its lines at any one pitch, so no pitch overflows (the value is unchanged: empty slots add nothing).  A
-    ``max_wells`` set below that count raises ``ValueError``.  ``max_critical`` of a fast-ion budget follows the
-    extrema of ``|B|`` on a line in the same way.  Under ``jax.grad``/``jvp`` outside ``jit`` the count
+    ``max_wells`` set below that count raises ``ValueError``.  An unset ``max_critical`` of a fast-ion budget is
+    raised to the extrema of ``|B|`` on a line.  Under ``jax.grad``/``jvp`` outside ``jit`` the count
     uses the primal values; under ``jit`` nothing can be counted and ``budget`` is returned as it is, so call it on
     concrete data before ``jax.jit``."""
     amp, iota = _value(booz.bmnc), _value(booz.iota)
@@ -325,13 +325,9 @@ def size_budget(booz: BoozerData, budget):
     if budget.max_wells is not None and budget.max_wells < wells:
         raise ValueError(f"max_wells = {budget.max_wells} is below the {wells} wells that start on a field line "
                          "at one pitch; raise it or leave it unset")
-    if hasattr(budget, "n_level"):      # the fast-ion kernel cuts its wells at every extremum
-        ncrit = int(ncrit.max())
-        if budget.max_critical is not None and budget.max_critical < ncrit:
-            raise ValueError(f"max_critical = {budget.max_critical} is below the {ncrit} extrema of |B| on a field "
-                             "line; raise it or leave it unset")
-        if budget.max_critical is None and ncrit >= 4 * nfp * (nturn + budget.n_extension):
-            budget = replace(budget, max_critical=4 * (ncrit // 4 + 1))
+    ncrit = int(ncrit.max())
+    if hasattr(budget, "n_level") and budget.max_critical is None and ncrit >= 4 * nfp * (nturn + budget.n_extension):
+        budget = replace(budget, max_critical=4 * (ncrit // 4 + 1))
     default = 2 * nfp * nturn + 4
     return budget if budget.max_wells or wells < default else replace(budget, max_wells=4 * (wells // 4 + 1))
 
