@@ -60,7 +60,7 @@ ax_value.plot(deltas, values[:, 0], "o-", color=BLUE, label=r"$\Gamma_c$")
 ax_value.plot(deltas, values[:, 1], "s-", color=ORANGE, label=r"$\Gamma_\alpha$")
 ax_value.plot(deltas, values[:, 2], "--", color=GREY, label="trapped fraction")
 ax_value.set(xlabel=r"symmetry-breaking amplitude $\delta$", ylabel="proxy", title="(b) value: zero for the symmetric field")
-ax_value.legend(frameon=False)
+ax_value.legend(frameon=False, loc="lower right", bbox_to_anchor=(1.0, 0.13))
 
 for k, (color, marker, label) in enumerate(((BLUE, "o", r"$\Gamma_c$"), (ORANGE, "s", r"$\Gamma_\alpha$"))):
     ax_grad.plot(deltas[1:], central[:, k], "-", color=color, lw=1.2)

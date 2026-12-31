@@ -128,7 +128,10 @@ What it is for:
 Cautions. :math:`\Gamma_\alpha` here is a smoothed form of the published
 definition: the thresholds at :math:`|\gamma_c^*| = 0.2` are smooth steps and
 the first-passage rule is a continuous hazard, which is what makes it
-differentiable. On fields with many wells close to the threshold it differs
+differentiable. The events are averaged over the field lines and transits, so
+``hazard`` means the same at any sampling. It is scaled to 16 lines of 4
+transits. Up to version 1.3.2 the events were summed. The old value on another
+grid needs ``hazard = 5 * n_lines * n_transits / 64``. On fields with many wells close to the threshold it differs
 from the sharp value (numbers in :doc:`validation`), so treat it as an
 objective and a ranking, and check candidates with orbit following. Neither
 proxy is a loss law. The value of :math:`\Gamma_c` converges faster than its

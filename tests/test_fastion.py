@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from neo_jax.data_models import BoozerData
-from neo_jax.fastion import FastIonBudget, _cuts, _wells, fast_ion_proxies
+from neo_jax.fastion import FastIonBudget, _cuts, _event_rate, _first_event, _wells, fast_ion_proxies
 from neo_jax.ripple import _cubic, _peval, _pder, _series, _stationary, size_budget
 
 jax.config.update("jax_enable_x64", True)
@@ -28,9 +28,9 @@ def _data(amps, xm, xn):
 
 
 def test_quasi_helical_single_harmonic_is_omnigenous():
-    """B = 1 + eps cos(theta - N phi) depends on alpha only through a phase: dJ/dalpha = 0, so both vanish up to the finite window and quadrature (measured 2.4e-4 and 1.4e-3 against 1e-2 and 0.2 for a rippled field)."""
-    gc, ga, ft = fast_ion_proxies(_data([0.15], [1], [NFP]), BUDGET)
-    assert float(gc[0]) < 5e-4 and float(ga[0]) < 3e-3 and 0.1 < float(ft[0]) < 0.6
+    """B = 1 + eps cos(theta - N phi) depends on alpha only through a phase: dJ/dalpha = 0, so both vanish up to the finite window and quadrature (measured 6.4e-5 and 9.5e-4 against 1e-2 and 0.2 for a rippled field)."""
+    gc, ga, ft = fast_ion_proxies(_data([0.15], [1], [NFP]), dataclasses.replace(BUDGET, nodes_per_period=24))
+    assert float(gc[0]) < 1e-4 and float(ga[0]) < 1.5e-3 and 0.1 < float(ft[0]) < 0.6
 
 
 def test_gamma_alpha_is_bounded_by_the_trapped_fraction():
@@ -126,6 +126,20 @@ def test_too_few_critical_slots_warn_and_stay_finite(slots, effect):
         value, grad = jax.jit(jax.value_and_grad(lambda b: fast_ion_proxies(dataclasses.replace(booz, bmnc=b), budget)[0][0]))(booz.bmnc)
         jax.effects_barrier()
     assert np.isfinite(value) and np.all(np.isfinite(grad))
+
+
+def test_repeated_events_do_not_change_the_loss_probability():
+    """An outward bin before an inward one, each with 0.1 events on 16 lines of 4 transits: ``(1 - exp(-0.5))^2``.  The
+    same events seen on ``r`` times more lines or transits give the same probability and derivative."""
+    def loss(m, lines, transits):
+        bud = FastIonBudget(n_lines=lines, n_transits=transits)
+        out = jnp.array([[1.0], [0.0]]) * m * lines * transits / 64
+        up, _, anyin = _first_event(out, out[::-1], _event_rate(bud))
+        return up[0, 0] * anyin[0]
+
+    q = np.exp(-0.5)
+    for grid in [(16, 4), (32, 4), (16, 8), (48, 12), (8, 2)]:
+        np.testing.assert_allclose(jax.value_and_grad(loss)(0.1, *grid), [(1 - q) ** 2, 10 * q * (1 - q)], rtol=1e-12)
 
 
 @pytest.mark.parametrize("slots", [None, 1000])
