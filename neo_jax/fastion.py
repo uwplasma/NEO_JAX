@@ -212,7 +212,7 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
     nstart = nfp * nturn * nper
     L, h = 2 * jnp.pi * nturn, 2 * jnp.pi * (nturn + bud.n_extension) / n
     nwell = bud.max_wells or 2 * nfp * nturn + 4
-    ncrit = bud.max_critical or _critical_slots(nfp, bud)
+    ncrit = min(bud.max_critical or _critical_slots(nfp, bud), 3 * n)     # a cell has at most 3 candidates
     th = jnp.arange(bud.n_surface) * 2 * jnp.pi / bud.n_surface
     TH, PH = jnp.meshgrid(th, th / nfp, indexing="ij")
     Bg = _series(amp, xm, xn, TH, PH)[0]

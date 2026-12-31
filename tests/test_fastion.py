@@ -128,6 +128,19 @@ def test_too_few_critical_slots_warn_and_stay_finite(slots, effect):
     assert np.isfinite(value) and np.all(np.isfinite(grad))
 
 
+@pytest.mark.parametrize("slots", [None, 1000])
+def test_critical_slots_stop_at_the_candidates_of_a_coarse_line(slots):
+    """A line of 20 cells has 60 candidate extrema, fewer than the default 64 slots: the default and an oversized
+    ``max_critical`` equal 60 slots, with and without ``jit``."""
+    booz = dataclasses.replace(_data([0.15, 0.03], [1, 0], [0, 1]), nfp=1)
+    budget = FastIonBudget(n_lines=4, n_transits=1, n_extension=1, nodes_per_period=10, n_level=8)
+    run = lambda b, slots: jnp.stack(fast_ion_proxies(dataclasses.replace(booz, bmnc=b), dataclasses.replace(budget, max_critical=slots)))
+    want = run(booz.bmnc, 60)
+    assert np.all(np.isfinite(want)) and want[0, 0] > 0
+    for f in (run, jax.jit(run, static_argnums=1)):
+        np.testing.assert_allclose(f(booz.bmnc, slots), want, rtol=1e-12)
+
+
 def test_pitch_batches_reproduce_a_single_batch():
     """Values and reverse-mode derivatives do not depend on how the pitch values are batched."""
     def total(e, batch):
