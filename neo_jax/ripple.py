@@ -301,6 +301,11 @@ def _piece_ends(amp, xm, xn, iota, alpha, phi):
     return jax.lax.map(lambda r: jax.vmap(line, (0, None, None))(alpha, *r), (amp, iota))
 
 
+def _critical_slots(nfp, budget):
+    """Default ``max_critical`` of the fast-ion kernel."""
+    return max(64, 7 * nfp * (budget.n_transits + budget.n_extension))
+
+
 def size_budget(booz: BoozerData, budget):
     """``budget`` (a :class:`RippleBudget` or :class:`~neo_jax.fastion.FastIonBudget`) with an unset ``max_wells``
     raised, where the concrete field needs it, to the most wells of the Hermite ``|B|`` that start in the window of
@@ -328,7 +333,7 @@ def size_budget(booz: BoozerData, budget):
         raise ValueError(f"max_wells = {budget.max_wells} is below the {wells} wells that start on a field line "
                          "at one pitch; raise it or leave it unset")
     ncrit = int(ncrit.max())
-    if hasattr(budget, "n_level") and budget.max_critical is None and ncrit >= max(64, 4 * nfp * (nturn + budget.n_extension)):
+    if hasattr(budget, "n_level") and budget.max_critical is None and ncrit >= _critical_slots(nfp, budget):
         budget = replace(budget, max_critical=4 * (ncrit // 4 + 1))
     default = 2 * nfp * nturn + 4
     return budget if budget.max_wells or wells < default else replace(budget, max_wells=4 * (wells // 4 + 1))
