@@ -32,7 +32,7 @@ holds its first bounce point, so no well is clipped; each line is extended by
 ``nodes_per_period`` nodes per field period, split at its stationary points into monotone
 pieces: bounce points and the critical values of ``|B|`` (where wells merge)
 are exact roots, and the ``b`` integral runs between the critical values of each
-line with a Gauss rule on analytic pieces.  Each well uses a Gauss rule in the
+line and a few equispaced levels with a Gauss rule on analytic pieces.  Each well uses a Gauss rule in the
 variable ``u`` of :math:`\varphi=\varphi_m+\Delta\varphi\sin u`, which removes the
 square-root behaviour at the bounce points.  Smooth window weights on the
 first and last bounce points make the value a continuous function of the
@@ -46,6 +46,7 @@ and against ``xneo`` and DESC (``docs/validation.rst``).
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -55,39 +56,44 @@ import jax.numpy as jnp
 
 from .data_models import BoozerData
 
-__all__ = ["RippleBudget", "effective_ripple_3_2", "size_budget"]
+__all__ = ["RippleBudget", "effective_ripple_3_2", "ripple_convergence", "size_budget"]
 
 
 @dataclass(frozen=True)
 class RippleBudget:
-    """Resolution of the bounce integrals; the defaults hold 1% against a 3x larger budget.
+    """Resolution of the bounce integrals.  The defaults hold ``epsilon_eff`` to 5% on the QA, QH and QI fields with 1 to
+    5 periods of ``docs/validation.rst``; :func:`ripple_convergence` checks another field.
 
     ``n_lines`` field lines start the wells over ``n_transits`` toroidal transits of the
-    window and are extended by ``n_extension`` transits that close them;
-    ``nodes_per_period`` Hermite nodes per field period; ``n_pitch`` Gauss nodes per
-    interval between critical values of ``|B|``; ``n_well`` Gauss nodes per well;
+    window and are extended by ``n_extension`` transits that close them.  More lines, not longer ones, converge the
+    derivative with respect to iota, and longer ones hold longer wells and need more ``n_well``;
+    ``nodes_per_period`` Hermite nodes per field period (default 32, or more to give 96 per toroidal turn: a field with
+    one or two periods has as much toroidal structure per turn as one with four); ``n_pitch`` Gauss nodes per
+    interval between critical values of ``|B|`` and ``n_panel`` equispaced levels; ``n_well`` Gauss nodes per well;
     ``n_surface`` points per direction for ``B_max``, ``<|grad psi|>`` and ``V'``.
     ``max_wells`` (default ``2 nfp n_transits + 4``, raised to the field on concrete data by
     :func:`size_budget`) caps the wells that start at one pitch (more returns NaN); ``max_critical``
-    (default ``4 nfp (n_transits + n_extension)``) caps the critical values per line, thinned evenly
+    (default ``7 nfp (n_transits + n_extension)``, at least 64) caps the critical values per line, thinned evenly
     in rank beyond it. ``line_batch`` lines are
     evaluated together (a speed against memory trade: 1.4x on rotating ellipses, 1.5x more memory).
+    For several fields use ``jax.lax.map``: ``jax.vmap`` also evaluates the empty pitch intervals.
     """
 
-    n_lines: int = 16
+    n_lines: int = 48
     n_transits: int = 3
     n_extension: int = 3
-    nodes_per_period: int = 16
-    n_pitch: int = 4
-    n_well: int = 32
+    nodes_per_period: int | None = None
+    n_pitch: int = 2
+    n_well: int = 64
     n_surface: int = 64
     max_wells: int | None = None
     max_critical: int | None = None
     line_batch: int = 1
-
+    n_panel: int = 16              # equispaced levels added to the critical values
 
 
 _ROOT_ITERS = 8
+_PITCH_BATCH = 32
 
 
 def _gl(n, a=0.0, b=1.0):
@@ -168,6 +174,11 @@ def _root(c, b, lo, hi):
 _root_v = jax.vmap(_root, in_axes=(0, None, 0, 0))
 
 
+def _nodes(nfp, budget):
+    """Nodes per field period: at least 32, and at least 96 per toroidal turn."""
+    return budget.nodes_per_period or max(32, -(-96 // nfp))
+
+
 def _smooth_step(x):
     y = jnp.clip(x, 0.0, 1.0)
     return y * y * (3 - 2 * y)
@@ -206,14 +217,16 @@ def _wells(cB, cQ, pcs, h, b, GI, nstart, ramp, nwell, nquad):
     return jnp.where(ok, win * I1**2 / jnp.where(ok, I2, 1.0), 0.0).sum(), down.sum() > nwell
 
 
-def _surface(amp, xm, xn, iota, cur, G, nfp, bud, ramp=0.25):
+def _surface(amp, xm, xn, iota, cur, G, nfp, bud):
     """``epsilon_eff^(3/2)`` of one Boozer surface; NaN if more wells start than fit in one pitch node."""
-    nturn, nper, nquad, nsurf = bud.n_transits, bud.nodes_per_period, bud.n_well, bud.n_surface
+    nturn, nper, nquad, nsurf = bud.n_transits, _nodes(nfp, bud), bud.n_well, bud.n_surface
     n = nfp * (nturn + bud.n_extension) * nper
     nstart = nfp * nturn * nper
     L, h = 2 * jnp.pi * nturn, 2 * jnp.pi * (nturn + bud.n_extension) / n
+    # a ramp of whole periods, at least a quarter of the window: the weights of the copies of a well then sum to a constant
+    ramp = -(-nfp * nturn // 4) / (nfp * nturn)
     nwell = bud.max_wells or 2 * nfp * nturn + 4
-    ncrit = bud.max_critical or 4 * nfp * (nturn + bud.n_extension)
+    ncrit = bud.max_critical or max(64, 7 * nfp * (nturn + bud.n_extension))
     GI = jnp.abs(G + iota * cur)                    # its sign flips with B -> -B or phi -> -phi
     # surface quantities on a (theta, field period) grid
     th = jnp.arange(nsurf) * 2 * jnp.pi / nsurf
@@ -229,6 +242,7 @@ def _surface(amp, xm, xn, iota, cur, G, nfp, bud, ramp=0.25):
     pitch, wpitch = _gl(bud.n_pitch)
     sg, dsg = pitch * pitch * (3 - 2 * pitch), 6 * pitch * (1 - pitch)   # nodes cluster at the interval ends
     phi = jnp.arange(n + 1) * h
+    unif = jnp.arange(1, bud.n_panel + 1) / (bud.n_panel + 1)
 
     def line(alpha):
         Bn, Bt, Bp, Btt, Btp, Bpp = _series(amp["B"], xm, xn, alpha + iota * phi, phi, order=2)
@@ -247,12 +261,17 @@ def _surface(amp, xm, xn, iota, cur, G, nfp, bud, ramp=0.25):
         cs = jnp.sort(jnp.where(jnp.isnan(cand), top, cand))
         # keep every critical value, or ncrit of them evenly spread in rank when a nearly flat |B| has more
         pick = jnp.where(ncand > ncrit, jnp.round(jnp.linspace(0.0, 1.0, ncrit) * (ncand - 1)), jnp.arange(ncrit)).astype(int)
-        crit = jnp.sort(jnp.concatenate([cs[jnp.minimum(pick, cand.size - 1)], Bn[:1], Bn[-1:], top[None]]))
+        low = jnp.minimum(Bn.min(), cs[0])
+        crit = jnp.sort(jnp.concatenate([cs[jnp.minimum(pick, cand.size - 1)], Bn[:1], Bn[-1:], top[None], low + (top - low) * unif]))
         lo, hi = crit[:-1], crit[1:]
         bq = (lo[:, None] + (hi - lo)[:, None] * sg).ravel()
         wb = ((hi - lo)[:, None] * dsg * wpitch).ravel()
-        val, over = jax.vmap(lambda b: _wells(cB, cQ, pcs, h, b, GI, nstart, ramp * L, nwell, nquad))(bq)
-        return (wb * val / bq**3).sum() * 2 * jnp.pi / (L * (1 - ramp)), over.any()
+        # unused slots repeat the top level, so their empty intervals come last: batches of these only are skipped
+        wells = jax.vmap(lambda b: _wells(cB, cQ, pcs, h, b, GI, nstart, ramp * L, nwell, nquad))
+        skip = lambda b: (jnp.zeros(b.shape), jnp.zeros(b.shape, bool))
+        fill = lambda a, v: jnp.concatenate([a, jnp.full(-a.size % _PITCH_BATCH, v)]).reshape(-1, _PITCH_BATCH)
+        val, over = jax.lax.map(lambda x: jax.lax.cond(x[1].any(), wells, skip, x[0]), (fill(bq, 1.0), fill(wb, 0.0) > 0))
+        return (wb * val.ravel()[:bq.size] / bq**3).sum() * 2 * jnp.pi / (L * (1 - ramp)), over.any()
 
     alpha = (jnp.arange(bud.n_lines) + 0.5) * 2 * jnp.pi / bud.n_lines
     S, over = jax.lax.map(jax.checkpoint(line), alpha, **({"batch_size": bud.line_batch} if bud.line_batch > 1 else {}))
@@ -298,7 +317,8 @@ def size_budget(booz: BoozerData, budget):
     if amp is None or iota is None or (booz.bmns is not None and _value(booz.bmns) is None):
         return budget
     amp = amp - 1j * (0 if booz.bmns is None else _value(booz.bmns))
-    nfp, nturn, nper = int(booz.nfp), budget.n_transits, budget.nodes_per_period
+    nfp, nturn = int(booz.nfp), budget.n_transits
+    nper = _nodes(nfp, budget)
     n = nfp * (nturn + budget.n_extension) * nper
     h = 2 * np.pi * (nturn + budget.n_extension) / n
     alpha = (np.arange(budget.n_lines) + 0.5) * 2 * np.pi / budget.n_lines
@@ -336,3 +356,22 @@ def effective_ripple_3_2(booz: BoozerData, budget: RippleBudget | None = None):
     rows = (jnp.asarray(booz.iota), jnp.asarray(booz.curr_tor), jnp.asarray(booz.curr_pol), amps)
     return jax.lax.map(lambda a: _surface(a[3], xm, xn, a[0], a[1], a[2], int(booz.nfp), bud), rows)
 
+
+def ripple_convergence(booz: BoozerData, budget: RippleBudget | None = None, rtol: float = 0.05):
+    """``(epsilon_eff, change)`` on every surface: the effective ripple of ``budget`` and its change when lines, nodes, pitch
+    levels, well nodes and transits are all doubled.  The change is relative, and below ``epsilon_eff = 1e-5`` it is
+    relative to 1e-5.  A ``RuntimeWarning`` names the surfaces where it exceeds ``rtol`` or a value is not finite.
+
+    Use it once for a new kind of field, on concrete data and not inside an optimization: it takes the time of about
+    10 evaluations, and compiles both budgets."""
+    bud = budget or RippleBudget()
+    fine = replace(bud, n_lines=2 * bud.n_lines, nodes_per_period=2 * _nodes(int(booz.nfp), bud), n_pitch=2 * bud.n_pitch,
+                   n_well=2 * bud.n_well, n_transits=2 * bud.n_transits, max_wells=None, max_critical=None)
+    eps, ref = (np.asarray(effective_ripple_3_2(booz, b)) ** (2 / 3) for b in (bud, fine))
+    change = np.abs(eps - ref) / np.maximum(ref, 1e-5)
+    bad = np.flatnonzero(~(change <= rtol))
+    if bad.size:
+        warnings.warn(f"the effective ripple is not converged on rows {bad.tolist()}: it changes by up to "
+                      f"{100 * np.max(change[bad]):.2g} % under a doubled budget (limit {100 * rtol:g} %). Raise RippleBudget",
+                      RuntimeWarning, stacklevel=2)
+    return eps, change
