@@ -285,8 +285,8 @@ Fast-ion proxies
 - the drift integrals of one well against finite differences of the action
   :math:`J` computed independently with scipy: 1e-4 for
   :math:`\partial_\alpha J`, 1e-3 for :math:`\partial_s J`;
-- a single helical harmonic (omnigenous): :math:`\Gamma_c` = 2.4e-4 and
-  :math:`\Gamma_\alpha` = 1.4e-3, against 1e-2 and 0.2 for a rippled field;
+- a single helical harmonic (omnigenous): :math:`\Gamma_c` = 6.4e-5 and
+  :math:`\Gamma_\alpha` = 9.5e-4, against 1e-2 and 0.2 for a rippled field;
 - a well with 15 extrema of :math:`|B|` inside it, one hump 1e-5 below the
   mirror field, against adaptive scipy quadrature: 1e-6 for the bounce time
   and both drift integrals, with forward and reverse mode against central

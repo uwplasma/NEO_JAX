@@ -29,7 +29,8 @@ superbanana (``gamma* > 0.2``) before an inward one.  Each well is an event at i
 midpoint crosses a period boundary), present with its smooth window weight and outward or inward through smoothstep
 thresholds of half-width ``threshold_width`` around ``gamma* = 0.2`` (zero for ``|gamma*| < 0.2 - width``, so an
 omnigenous field loses nothing).  Events are deposited with cubic B-spline weights on a periodic ``alpha`` grid as
-event mass, and a bin of mass ``m`` is crossed with probability ``exp(-hazard m)``; the probability that the first
+event mass per line and transit (in units where 16 lines of 4 transits have weight one per event, so that ``hazard``
+does not depend on the sampling), and a bin of mass ``m`` is crossed with probability ``exp(-hazard m)``; the probability that the first
 event met going up or down in ``alpha`` is outward follows from the competing hazards (the continuous form of a
 first-passage sweep), and each well mixes the two directions with its own smooth precession direction.  Averaging
 ``gamma*`` per bin before the threshold, as an earlier version did, made any sliver of a well a full-strength event
@@ -78,7 +79,7 @@ class FastIonBudget:
     n_fit: int = 5                 # rows of the radial polynomial fit (3: central differences)
     max_wells: int | None = None
     max_critical: int | None = None
-    hazard: float = 5.0            # event survival exp(-hazard m): a full well in the way blocks with e^-5
+    hazard: float = 5.0            # event survival exp(-hazard m), m per 16 lines of 4 transits: a full well in the way blocks with e^-5
     threshold_width: float = 0.2   # half-width in gamma* of the smoothstep around 0.2; wider gives Gamma_alpha > 0 at gamma* = 0
     rho_units: bool = False        # ratio in (rho, alpha) instead of Velasco's (s, alpha); for cross-checks
     pitch_batch: int = 256
@@ -151,6 +152,11 @@ def _wells(cs, pcs, edges, h, b, iota, dG, ip, nstart, ramp, nwell, nquad, sign,
 def _step(g, width):
     u = jnp.clip((g - _GAMMA_TH) / (2 * width) + 0.5, 0.0, 1.0)
     return u * u * (3 - 2 * u)
+
+
+def _event_rate(bud):
+    """Hazard of one sampled event: the exposure of an orbit is a mean over lines and transits, not a sum."""
+    return bud.hazard * 64 / (bud.n_lines * bud.n_transits)
 
 
 def _first_event(mo, mi, rate):
@@ -321,7 +327,7 @@ def _surface(amp, damp, xm, xn, iota, diota, Ghat, dGhat, nfp, bud, srow, ramp=0
 
     lines = (wv, Nn, Dn, lab, wn)
     mo, mi = (m.sum(0) for m in jax.lax.map(jax.checkpoint(deposit), lines))
-    fw, bw, anyin = _first_event(mo.T, mi.T, bud.hazard)
+    fw, bw, anyin = _first_event(mo.T, mi.T, _event_rate(bud))
 
     def lost(line):
         _, direction, ij, cub, _ = events(line)
